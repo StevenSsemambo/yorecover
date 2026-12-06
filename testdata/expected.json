@@ -1,0 +1,235 @@
+{
+ "carve": {
+  "files": [
+   {
+    "offset": 65536,
+    "ext": "jpg",
+    "size": 12243,
+    "sha256": "b6478857235554e05dfffd511c38d2c2bbcfa71a53c10c1cd96fa9204cf2017f"
+   },
+   {
+    "offset": 78848,
+    "ext": "png",
+    "size": 852,
+    "sha256": "234e27b9965bc7e8f6d1200fece920a82ba075808215d410595664579d86fe12"
+   },
+   {
+    "offset": 80384,
+    "ext": "gif",
+    "size": 43,
+    "sha256": "693d949d8c3fdc7fd4ace7c340b5f177a9f0c5be7bafee8bc93a7d88b7523d75"
+   },
+   {
+    "offset": 82944,
+    "ext": "pdf",
+    "size": 3131,
+    "sha256": "78d23ac32947d512b02de8738688ac4c5b6571945e63cf179cc5bd5fb60b86de"
+   },
+   {
+    "offset": 88576,
+    "ext": "pdf",
+    "size": 3233,
+    "sha256": "348374acf8049f9078ee61886c38410205fe811fffa4ca928c6665aeb4c3852c"
+   },
+   {
+    "offset": 93696,
+    "ext": "docx",
+    "size": 5390,
+    "sha256": "85336f753b0cc04fdada077092fafbd853839d4032ce3c193135afd6e714c7f3"
+   },
+   {
+    "offset": 100352,
+    "ext": "xlsx",
+    "size": 5381,
+    "sha256": "e0bfd11c35813d7d8a801db708be4e0b64669ed62d55760afdec589d6d11164c"
+   },
+   {
+    "offset": 107008,
+    "ext": "zip",
+    "size": 5241,
+    "sha256": "520d869984dd444dc6bd6dd5d7b453fe3c096f74fa7505135dd4b9688c5297a6"
+   },
+   {
+    "offset": 114176,
+    "ext": "jpg",
+    "size": 30317,
+    "sha256": "abbcbdb6c7ae3bd920b5f6868c10af416e18674864a8dbbbeb79de54be42912e"
+   }
+  ],
+  "junkOffsets": [
+   145920,
+   146944
+  ]
+ },
+ "fs": {
+  "fat12": {
+   "live": {
+    "README.TXT": {
+     "size": 700,
+     "sha256": "84939eadab0f7717ab4e956986e7ffc92bd56492bc9361792ceb1d8b34df4dd5"
+    },
+    "Docs/Long Document Name here.docx": {
+     "size": 9000,
+     "sha256": "7923d7667f29968cc6b75314c04d4c485abdcf8fe58c38cb3e3d7bf446aa1dad"
+    },
+    "Docs/Sub/Ssemambo Okuyiga.pdf": {
+     "size": 6000,
+     "sha256": "8535805b02f4615c08b1a03a996b441dec3663f3842d84ac8ea683a5610f7871"
+    },
+    "Holiday Photos/IMG_0001.JPG": {
+     "size": 20000,
+     "sha256": "6358ab7badbd1f0b3be28fe73b52816c542d524828b92c8cefc31ffffefaca74"
+    },
+    "Frag/Big file.bin": {
+     "size": 30000,
+     "sha256": "a5f254a03365095e87e275b9293edb665bcf67ee6361f7fd688edc8e961cb75d"
+    },
+    "Frag/Second.bin": {
+     "size": 12000,
+     "sha256": "8ebddce3b8656fe3b56bbc918366601679024c385e95e711aa263ec0a2e92432"
+    }
+   },
+   "deleted": {
+    "To be deleted.xlsx": {
+     "size": 4000,
+     "sha256": "8ea9e72c07373fdd6fb2c4bed6c2d718543c208827398ff2266a96effbfb7bc6"
+    },
+    "Docs/gone.txt": {
+     "size": 2000,
+     "sha256": "f49cbef6aea4b0407b27ad35174e964a2b628b0eff143b487d1d23dd53b42cb9"
+    }
+   },
+   "fragmented": [
+    "Frag/Big file.bin"
+   ]
+  },
+  "fat16": {
+   "live": {
+    "README.TXT": {
+     "size": 700,
+     "sha256": "84939eadab0f7717ab4e956986e7ffc92bd56492bc9361792ceb1d8b34df4dd5"
+    },
+    "Docs/Long Document Name here.docx": {
+     "size": 9000,
+     "sha256": "7923d7667f29968cc6b75314c04d4c485abdcf8fe58c38cb3e3d7bf446aa1dad"
+    },
+    "Docs/Sub/Ssemambo Okuyiga.pdf": {
+     "size": 6000,
+     "sha256": "8535805b02f4615c08b1a03a996b441dec3663f3842d84ac8ea683a5610f7871"
+    },
+    "Holiday Photos/IMG_0001.JPG": {
+     "size": 20000,
+     "sha256": "6358ab7badbd1f0b3be28fe73b52816c542d524828b92c8cefc31ffffefaca74"
+    },
+    "Frag/Big file.bin": {
+     "size": 30000,
+     "sha256": "a5f254a03365095e87e275b9293edb665bcf67ee6361f7fd688edc8e961cb75d"
+    },
+    "Frag/Second.bin": {
+     "size": 12000,
+     "sha256": "8ebddce3b8656fe3b56bbc918366601679024c385e95e711aa263ec0a2e92432"
+    }
+   },
+   "deleted": {
+    "To be deleted.xlsx": {
+     "size": 4000,
+     "sha256": "8ea9e72c07373fdd6fb2c4bed6c2d718543c208827398ff2266a96effbfb7bc6"
+    },
+    "Docs/gone.txt": {
+     "size": 2000,
+     "sha256": "f49cbef6aea4b0407b27ad35174e964a2b628b0eff143b487d1d23dd53b42cb9"
+    }
+   },
+   "fragmented": [
+    "Frag/Big file.bin"
+   ]
+  },
+  "fat32": {
+   "live": {
+    "README.TXT": {
+     "size": 700,
+     "sha256": "84939eadab0f7717ab4e956986e7ffc92bd56492bc9361792ceb1d8b34df4dd5"
+    },
+    "Docs/Long Document Name here.docx": {
+     "size": 9000,
+     "sha256": "7923d7667f29968cc6b75314c04d4c485abdcf8fe58c38cb3e3d7bf446aa1dad"
+    },
+    "Docs/Sub/Ssemambo Okuyiga.pdf": {
+     "size": 6000,
+     "sha256": "8535805b02f4615c08b1a03a996b441dec3663f3842d84ac8ea683a5610f7871"
+    },
+    "Holiday Photos/IMG_0001.JPG": {
+     "size": 20000,
+     "sha256": "6358ab7badbd1f0b3be28fe73b52816c542d524828b92c8cefc31ffffefaca74"
+    },
+    "Frag/Big file.bin": {
+     "size": 30000,
+     "sha256": "a5f254a03365095e87e275b9293edb665bcf67ee6361f7fd688edc8e961cb75d"
+    },
+    "Frag/Second.bin": {
+     "size": 12000,
+     "sha256": "8ebddce3b8656fe3b56bbc918366601679024c385e95e711aa263ec0a2e92432"
+    }
+   },
+   "deleted": {
+    "To be deleted.xlsx": {
+     "size": 4000,
+     "sha256": "8ea9e72c07373fdd6fb2c4bed6c2d718543c208827398ff2266a96effbfb7bc6"
+    },
+    "Docs/gone.txt": {
+     "size": 2000,
+     "sha256": "f49cbef6aea4b0407b27ad35174e964a2b628b0eff143b487d1d23dd53b42cb9"
+    }
+   },
+   "fragmented": [
+    "Frag/Big file.bin"
+   ]
+  },
+  "exfat": {
+   "live": {
+    "README.TXT": {
+     "size": 700,
+     "sha256": "84939eadab0f7717ab4e956986e7ffc92bd56492bc9361792ceb1d8b34df4dd5"
+    },
+    "Docs/Long Document Name here.docx": {
+     "size": 9000,
+     "sha256": "7923d7667f29968cc6b75314c04d4c485abdcf8fe58c38cb3e3d7bf446aa1dad"
+    },
+    "Docs/Sub/Ssemambo Okuyiga.pdf": {
+     "size": 6000,
+     "sha256": "8535805b02f4615c08b1a03a996b441dec3663f3842d84ac8ea683a5610f7871"
+    },
+    "Holiday Photos/IMG_0001.JPG": {
+     "size": 20000,
+     "sha256": "6358ab7badbd1f0b3be28fe73b52816c542d524828b92c8cefc31ffffefaca74"
+    },
+    "Frag/Big file.bin": {
+     "size": 30000,
+     "sha256": "a5f254a03365095e87e275b9293edb665bcf67ee6361f7fd688edc8e961cb75d"
+    },
+    "Frag/Second.bin": {
+     "size": 12000,
+     "sha256": "8ebddce3b8656fe3b56bbc918366601679024c385e95e711aa263ec0a2e92432"
+    },
+    "Okuyiga Ennyimba/Ekitabo ky’Abayizi ŋ ñ.txt": {
+     "size": 1500,
+     "sha256": "f0ae5c9a50ad5c44d0118e657a2586eb1de1a58350967a52ac996233d8a7c5a6"
+    }
+   },
+   "deleted": {
+    "To be deleted.xlsx": {
+     "size": 4000,
+     "sha256": "8ea9e72c07373fdd6fb2c4bed6c2d718543c208827398ff2266a96effbfb7bc6"
+    },
+    "Docs/gone.txt": {
+     "size": 2000,
+     "sha256": "f49cbef6aea4b0407b27ad35174e964a2b628b0eff143b487d1d23dd53b42cb9"
+    }
+   },
+   "fragmented": [
+    "Frag/Big file.bin",
+    "Frag/Second.bin"
+   ]
+  }
+ }
+}

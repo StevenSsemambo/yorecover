@@ -1,0 +1,743 @@
+// FreeRecover app: opens a disk copy, lists what can be recovered, saves it.
+// File names come from an untrusted disk, so everything is inserted as plain text
+// (textContent / createElement), never as HTML.
+
+import * as E from './engine/index.js';
+import {
+  caps, FolderSink, ZipSink, SingleSink, openZipTarget, openSingleTarget, TooBigForMemory, csvEscape,
+} from './sinks.js';
+
+const $ = (sel) => document.querySelector(sel);
+const el = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+};
+const MB = 1024 * 1024;
+const PAGE = 300;
+
+const PHOTO = new Set(['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'heic', 'tif', 'tiff']);
+const DOCS = new Set(['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'odf', 'txt', 'rtf', 'csv', 'md']);
+const TEXTY = new Set(['txt', 'csv', 'md', 'log', 'json', 'xml', 'html', 'htm', 'ini', 'tsv', 'srt']);
+const IMG_MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp' };
+
+const COND_LABEL = {
+  good: 'Complete',
+  check: 'Check that it opens',
+  deleted: 'Deleted',
+  deletedcheck: 'Deleted, may be damaged',
+  lost: 'Cannot be recovered',
+};
+const COND_CLASS = { good: 'good', check: 'check', deleted: 'deleted', deletedcheck: 'deleted', lost: 'lost' };
+
+const PHASE = {
+  volumes: 'Searching the disk for a file system',
+  folders: 'Looking for lost folders',
+  scan: 'Scanning the disk for photos and documents',
+  check: 'Checking what was found',
+};
+
+const state = {
+  file: null, src: null, volumes: [],
+  items: [], keys: new Set(), startOffsets: new Set(), carveCounts: {}, dupes: 0,
+  selected: new Set(), filter: 'all', q: '', shown: PAGE, filtered: [],
+  busy: false, ctrl: null, job: null, carved: false, deep: false, saving: false, scanFrac: 0,
+};
+
+// -- helpers ---------------------------------------------------------------------------
+
+const extOf = (name) => {
+  const i = name.lastIndexOf('.');
+  const e = i > 0 ? name.slice(i + 1).toLowerCase() : '';
+  return e.length <= 8 ? e : '';
+};
+const catOf = (ext) => (PHOTO.has(ext) ? 'photos' : DOCS.has(ext) ? 'docs' : 'other');
+const fmtDate = (d) => (d ? d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '');
+
+function friendly(e) {
+  if (e && (e.name === 'NotReadableError' || e.name === 'NotFoundError')) {
+    return 'The disk copy can no longer be read. Check that the file is still where it was, then open it again.';
+  }
+  return 'Something went wrong while reading the disk copy' + (e && e.message ? ': ' + e.message : '.');
+}
+
+function setStatus(text) { $('#status').textContent = text; }
+
+// -- the disk map ----------------------------------------------------------------------------
+
+const canvas = $('#map');
+const ctx = canvas.getContext('2d');
+let mapFrame = 0;
+
+function scheduleMap() {
+  if (!mapFrame) mapFrame = requestAnimationFrame(() => { mapFrame = 0; drawMap(); });
+}
+
+function drawMap() {
+  const cssW = canvas.clientWidth, cssH = canvas.clientHeight;
+  if (!cssW || !cssH) return;
+  const dpr = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssW, cssH);
+
+  const css = getComputedStyle(canvas);
+  const color = (name) => css.getPropertyValue(name).trim();
+  const cell = cssW < 420 ? 10 : 13, gap = 3;
+  const cols = Math.max(1, Math.floor((cssW + gap) / (cell + gap)));
+  const rows = Math.max(1, Math.floor((cssH + gap) / (cell + gap)));
+  const n = cols * rows;
+  const total = state.src ? state.src.size : 1;
+
+  const flags = new Uint8Array(n);
+  for (const it of state.items) {
+    if (it.offset == null) continue;
+    const bit = it.deleted ? 4 : it.kind === 'fs' ? 1 : 2;
+    const c0 = Math.min(n - 1, Math.floor((it.offset / total) * n));
+    const c1 = Math.min(n - 1, c0 + 200, Math.floor(((it.offset + Math.max(1, it.size) - 1) / total) * n));
+    for (let c = c0; c <= c1; c++) flags[c] |= bit;
+  }
+
+  const empty = color('--cell-empty'), scannedC = color('--cell-scanned');
+  const named = color('--cell-named'), content = color('--cell-content'), deleted = color('--cell-deleted');
+  const scanned = Math.floor(state.scanFrac * n);
+  for (let i = 0; i < n; i++) {
+    const f = flags[i];
+    ctx.fillStyle = f & 1 ? named : f & 2 ? content : f & 4 ? deleted : i < scanned ? scannedC : empty;
+    const x = (i % cols) * (cell + gap), y = Math.floor(i / cols) * (cell + gap);
+    ctx.fillRect(x, y, cell, cell);
+    if (f & 4 && f & 3) {                       // deleted files sharing a square stay visible
+      ctx.fillStyle = deleted;
+      ctx.fillRect(x, y + Math.round(cell * 0.55), cell, cell - Math.round(cell * 0.55));
+    }
+  }
+}
+
+new ResizeObserver(scheduleMap).observe(canvas);
+
+// -- adding results -------------------------------------------------------------------------------
+
+function addItem(it) {
+  it.id = state.items.length;
+  it.cat = catOf(it.ext);
+  state.items.push(it);
+  scheduleRender();
+  scheduleMap();
+}
+
+function addFsItem(vol, vIdx, ent) {
+  const key = `f${vIdx}:${ent.cluster}:${ent.deleted ? 1 : 0}:${ent.path}`;
+  if (state.keys.has(key)) return;
+  state.keys.add(key);
+  const { runs, status } = vol.fileRuns(ent);
+  const offset = runs.length ? runs[0][0] : null;
+  if (offset != null) state.startOffsets.add(offset);
+
+  let cond = 'good';
+  if (status === 'bad-size' || status === 'bad-range') cond = 'lost';
+  else if (ent.deleted) cond = status === 'deleted' ? 'deleted' : 'deletedcheck';
+  else if (status !== 'ok') cond = 'check';
+
+  const slash = ent.path.lastIndexOf('/');
+  const prefix = state.volumes.length > 1 ? `Volume ${vIdx + 1}/` : '';
+  addItem({
+    kind: 'fs', vIdx, ent, name: ent.name, dir: prefix + (slash >= 0 ? ent.path.slice(0, slash) : ''),
+    size: ent.size, mtime: ent.mtime, deleted: ent.deleted, cond, ext: extOf(ent.name), offset,
+  });
+}
+
+function addCarvedItem(c) {
+  if (state.startOffsets.has(c.offset)) { state.dupes++; return; }
+  const n = (state.carveCounts[c.type] = (state.carveCounts[c.type] || 0) + 1);
+  const name = `${c.type}_${String(n).padStart(5, '0')}.${c.type}`;
+  addItem({
+    kind: 'carved', carved: c, name, dir: '', size: c.size, mtime: null, deleted: false,
+    cond: 'good', ext: c.type, offset: c.offset,
+  });
+}
+
+// -- the file list ------------------------------------------------------------------------------------
+
+let renderTimer = 0;
+function scheduleRender() {
+  if (renderTimer) return;
+  renderTimer = setTimeout(render, state.busy ? 250 : 0);
+}
+
+function visible(it) {
+  switch (state.filter) {
+    case 'photos': case 'docs': case 'other': if (it.cat !== state.filter) return false; break;
+    case 'deleted': if (!it.deleted) return false; break;
+    default: break;
+  }
+  if (state.q) {
+    it.hay ??= ((it.dir ? it.dir + '/' : '') + it.name).toLowerCase();
+    if (!it.hay.includes(state.q)) return false;
+  }
+  return true;
+}
+
+function rowFor(it) {
+  const tr = el('tr');
+  tr.dataset.id = it.id;
+
+  const sel = el('td', 'col-sel');
+  const cb = el('input');
+  cb.type = 'checkbox';
+  cb.checked = state.selected.has(it.id);
+  cb.disabled = it.cond === 'lost';
+  cb.setAttribute('aria-label', 'Select ' + it.name);
+  sel.append(cb);
+
+  const name = el('td', 'col-name');
+  const btn = el('button', 'namebtn', it.name);
+  btn.type = 'button';
+  btn.dataset.act = 'preview';
+  name.append(btn);
+  if (it.dir) name.append(el('span', 'dir', it.dir));
+  if (it.kind === 'carved') name.append(el('span', 'where', 'Found by content, ' + E.formatBytes(it.offset) + ' into the disk'));
+  name.append(el('span', `cond cond-inline cond-${COND_CLASS[it.cond]}`, COND_LABEL[it.cond]));
+
+  const size = el('td', 'col-size', E.formatBytes(it.size));
+  const mod = el('td', 'col-mod', fmtDate(it.mtime));
+  const cond = el('td', 'col-cond');
+  cond.append(el('span', `cond cond-${COND_CLASS[it.cond]}`, COND_LABEL[it.cond]));
+
+  tr.append(sel, name, size, mod, cond);
+  return tr;
+}
+
+function render() {
+  renderTimer = 0;
+  const counts = { all: 0, photos: 0, docs: 0, other: 0, deleted: 0 };
+  for (const it of state.items) { counts.all++; counts[it.cat]++; if (it.deleted) counts.deleted++; }
+  for (const b of document.querySelectorAll('#tabs .tab')) {
+    b.querySelector('.n').textContent = counts[b.dataset.f];
+    b.setAttribute('aria-pressed', String(b.dataset.f === state.filter));
+  }
+
+  const list = state.items.filter(visible);
+  state.filtered = list;
+  const n = Math.min(list.length, state.shown);
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i < n; i++) frag.append(rowFor(list[i]));
+  $('#rows').replaceChildren(frag);
+
+  const empty = $('#empty');
+  empty.hidden = list.length > 0;
+  empty.textContent = state.items.length ? 'No files match this filter.' : (state.busy ? 'Looking for files.' : 'No files were found.');
+  $('#more-rows').hidden = list.length <= n;
+  updateSelectionUI();
+}
+
+function updateSummary() {
+  const total = state.items.length;
+  const named = state.items.filter((i) => i.kind === 'fs').length;
+  const content = total - named;
+  const deleted = state.items.filter((i) => i.deleted).length;
+  const clauses = [];
+  if (named && !content) clauses.push(total === 1 ? 'it has its original name and folder' : 'all have their original names and folders');
+  else if (!named) clauses.push(total === 1 ? 'it was found by content' : 'all were found by content');
+  else clauses.push(`${named} have their original names and folders`, `${content} were found by content`);
+  if (deleted) clauses.push(`${deleted} ${deleted === 1 ? 'is' : 'are'} deleted`);
+  let text = total ? `${total} ${total === 1 ? 'file' : 'files'} found: ${clauses.join('; ')}.` : '';
+  if (state.dupes) text += ` ${state.dupes} more matched files that already have names.`;
+  $('#summary').textContent = text;
+}
+
+function updateSelectionUI() {
+  const n = state.selected.size;
+  let bytes = 0;
+  for (const id of state.selected) bytes += state.items[id].size;
+  $('#sel-text').textContent = n ? `${n} ${n === 1 ? 'file' : 'files'} selected, ${E.formatBytes(bytes)}` : 'No files selected';
+  $('#save').disabled = !n || state.busy || state.saving;
+
+  const selectable = state.filtered.filter((i) => i.cond !== 'lost');
+  const chosen = selectable.filter((i) => state.selected.has(i.id)).length;
+  const all = $('#select-all');
+  all.checked = selectable.length > 0 && chosen === selectable.length;
+  all.indeterminate = chosen > 0 && chosen < selectable.length;
+  all.disabled = selectable.length === 0;
+}
+
+$('#rows').addEventListener('change', (e) => {
+  if (!e.target.matches('input[type="checkbox"]')) return;
+  const id = Number(e.target.closest('tr').dataset.id);
+  if (e.target.checked) state.selected.add(id); else state.selected.delete(id);
+  updateSelectionUI();
+});
+$('#rows').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-act="preview"]');
+  if (b) openPreview(state.items[Number(b.closest('tr').dataset.id)]);
+});
+$('#select-all').addEventListener('change', (e) => {
+  for (const it of state.filtered) {
+    if (it.cond === 'lost') continue;
+    if (e.target.checked) state.selected.add(it.id); else state.selected.delete(it.id);
+  }
+  render();
+});
+$('#tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('.tab');
+  if (!b) return;
+  state.filter = b.dataset.f;
+  state.shown = PAGE;
+  render();
+});
+$('#q').addEventListener('input', (e) => {
+  state.q = e.target.value.trim().toLowerCase();
+  state.shown = PAGE;
+  render();
+});
+$('#more-rows').addEventListener('click', () => { state.shown += PAGE; render(); });
+
+// -- opening a disk copy and searching it --------------------------------------------------------------------
+
+function setBusy(on) {
+  state.busy = on;
+  $('#busy').hidden = !on;
+  $('#btn-carve').disabled = on || state.carved;
+  $('#btn-deep').disabled = on || state.deep || !state.volumes.some((v) => v.kind !== 'exFAT');
+  $('#again').hidden = on || !state.file;
+  if (!on) $('#prog').value = 0;
+  updateSelectionUI();
+}
+
+function onProgress({ phase, done, total }) {
+  const pct = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
+  $('#prog').value = pct;
+  $('#busy-text').textContent = `${PHASE[phase] || 'Working'}: ${pct}%`;
+  if (phase === 'scan') { state.scanFrac = total ? done / total : 0; scheduleMap(); }
+}
+
+function runJob(fn) {
+  const ctrl = new AbortController();
+  state.ctrl = ctrl;
+  setBusy(true);
+  const job = (async () => {
+    try {
+      await fn(ctrl.signal);
+    } catch (e) {
+      if (e && e.name === 'AbortError') setStatus('Stopped. What was found so far is listed below.');
+      else { console.error(e); setStatus(friendly(e)); }
+    } finally {
+      state.ctrl = null;
+      state.scanFrac = 0;
+      setBusy(false);
+      afterJob();
+    }
+  })();
+  state.job = job;
+  return job;
+}
+
+function afterJob() {
+  $('#results').hidden = false;
+  $('#savebar').hidden = state.items.length === 0;
+  updateSummary();
+  render();
+  scheduleMap();
+  if (!$('#status').textContent) {
+    setStatus(state.items.length ? `Found ${state.items.length} ${state.items.length === 1 ? 'file' : 'files'}. Choose what to save below.` : 'No files were found in this disk copy.');
+  }
+}
+
+async function jobFileSystem(signal) {
+  setStatus('');
+  state.volumes = await E.findVolumes(state.src, { signal, onProgress });
+  if (!state.volumes.length) {
+    setStatus('No file system was found, so this search uses file contents. Original names cannot be recovered this way.');
+    await jobCarve(signal);
+    return;
+  }
+  let n = 0;
+  for (let vi = 0; vi < state.volumes.length; vi++) {
+    const vol = state.volumes[vi];
+    $('#busy-text').textContent = `Reading ${vol.kind} volume ${vi + 1}`;
+    await vol.loadFat();
+    for await (const ent of vol.walk({ includeDeleted: true, deep: state.deep, onProgress, signal })) {
+      if (ent.isDir) continue;
+      addFsItem(vol, vi, ent);
+      if (++n % 200 === 0) await E.yieldUI();
+    }
+  }
+  if (!state.items.length) {
+    setStatus('The folder list is empty, so this search uses file contents. Original names cannot be recovered this way.');
+    await jobCarve(signal);
+  }
+}
+
+async function jobDeep(signal) {
+  setStatus('');
+  state.deep = true;
+  let n = 0;
+  for (let vi = 0; vi < state.volumes.length; vi++) {
+    const vol = state.volumes[vi];
+    if (vol.kind === 'exFAT') continue;
+    for await (const ent of vol.walk({ includeDeleted: true, deep: true, onProgress, signal })) {
+      if (ent.isDir) continue;
+      addFsItem(vol, vi, ent);
+      if (++n % 200 === 0) await E.yieldUI();
+    }
+  }
+}
+
+async function jobCarve(signal) {
+  state.carved = true;
+  await E.findFiles(state.src, { signal, onProgress, onFound: addCarvedItem });
+}
+
+function resetState() {
+  Object.assign(state, {
+    file: null, src: null, volumes: [], items: [], filtered: [], selected: new Set(), keys: new Set(),
+    startOffsets: new Set(), carveCounts: {}, dupes: 0, filter: 'all', q: '', shown: PAGE,
+    carved: false, deep: false, scanFrac: 0,
+  });
+  $('#q').value = '';
+  setStatus('');
+  $('#summary').textContent = '';
+  $('#rows').replaceChildren();
+}
+
+async function openFile(file) {
+  if (state.ctrl) { state.ctrl.abort(); try { await state.job; } catch { /* already reported */ } }
+  resetState();
+  state.file = file;
+  $('#drive-empty').hidden = true;
+  $('#drive-loaded').hidden = false;
+  $('#drive-name').textContent = file.name;
+  $('#drive-size').textContent = E.formatBytes(file.size);
+  $('#how-details').open = false;
+  document.body.classList.add('has-file');
+  $('#results').hidden = true;
+  $('#savebar').hidden = true;
+  drawMap();
+
+  if (file.size < 512) {
+    setStatus('This file is too small to be a disk copy. A disk copy is usually hundreds of megabytes or more.');
+    setBusy(false);
+    return;
+  }
+  state.src = E.blobSource(file);
+  await runJob((signal) => jobFileSystem(signal));
+}
+
+$('#file').addEventListener('change', (e) => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (f) openFile(f);
+});
+$('#cancel').addEventListener('click', () => state.ctrl && state.ctrl.abort());
+$('#btn-carve').addEventListener('click', () => { if (state.src && !state.busy) runJob((s) => jobCarve(s)); });
+$('#btn-deep').addEventListener('click', () => { if (state.src && !state.busy) runJob((s) => jobDeep(s)); });
+$('#how-link').addEventListener('click', () => { $('#how-details').open = true; });
+
+const drive = $('#drive');
+let dragDepth = 0;
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => e.preventDefault());
+drive.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; drive.classList.add('is-over'); });
+drive.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; drive.classList.remove('is-over'); } });
+drive.addEventListener('drop', (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  drive.classList.remove('is-over');
+  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f) openFile(f);
+});
+
+// -- reading one item (preview and saving) ----------------------------------------------------------------------
+
+function chunksFor(it) {
+  if (it.kind === 'carved') return E.carvedChunks(state.src, it.carved);
+  return E.fileChunks(state.volumes[it.vIdx], it.ent, {});
+}
+
+async function readItem(it, max) {
+  const parts = [];
+  let got = 0;
+  for await (const c of chunksFor(it)) {
+    parts.push(c);
+    got += c.length;
+    if (got >= max) break;
+  }
+  return E.concat(parts).subarray(0, max);
+}
+
+function partsFor(it) {
+  if (it.kind === 'carved') return ['Found by content', it.ext, it.name];
+  const parts = E.outputParts(it.ent);
+  return state.volumes.length > 1 ? [`Volume ${it.vIdx + 1}`, ...parts] : parts;
+}
+
+// -- preview ------------------------------------------------------------------------------------------------------------
+
+const pv = $('#preview');
+let pvToken = 0, pvUrl = null, pvItem = null;
+
+function clearPreviewUrl() { if (pvUrl) { URL.revokeObjectURL(pvUrl); pvUrl = null; } }
+
+async function openPreview(it) {
+  const token = ++pvToken;
+  pvItem = it;
+  clearPreviewUrl();
+  $('#pv-title').textContent = it.name;
+  $('#pv-body').replaceChildren(el('p', 'pv-msg', 'Loading preview'));
+  $('#pv-save').disabled = it.cond === 'lost';
+
+  const facts = $('#pv-facts');
+  facts.replaceChildren();
+  const fact = (k, v) => { if (v) facts.append(el('dt', null, k), el('dd', null, v)); };
+  fact('Size', E.formatBytes(it.size));
+  fact('Condition', COND_LABEL[it.cond]);
+  fact('Original folder', it.kind === 'fs' ? (it.dir || 'Top level of the disk') : '');
+  fact('Found', it.kind === 'fs' ? 'In the disk’s folder list' : 'By content, ' + E.formatBytes(it.offset) + ' into the disk');
+  fact('Modified', fmtDate(it.mtime));
+  if (!pv.open) pv.showModal();
+
+  const body = $('#pv-body');
+  const show = (node) => { if (token === pvToken) body.replaceChildren(node); };
+  try {
+    if (it.cond === 'lost') {
+      show(el('p', 'pv-msg', 'This file cannot be recovered. Its data is no longer on the disk copy.'));
+    } else if (IMG_MIME[it.ext] && it.size <= 30 * MB) {
+      const data = await readItem(it, it.size);
+      if (token !== pvToken) return;
+      pvUrl = URL.createObjectURL(new Blob([data], { type: IMG_MIME[it.ext] }));
+      const img = el('img');
+      img.alt = 'Preview of ' + it.name;
+      img.onerror = () => show(el('p', 'pv-msg', 'This picture cannot be shown. It may be damaged.'));
+      img.src = pvUrl;
+      show(img);
+    } else if (TEXTY.has(it.ext)) {
+      const data = await readItem(it, 20000);
+      const pre = el('pre', 'pv-text', new TextDecoder('utf-8').decode(data));
+      show(pre);
+    } else {
+      show(el('p', 'pv-msg', 'No preview for this kind of file. Save it to open it.'));
+    }
+  } catch (e) {
+    console.error(e);
+    show(el('p', 'pv-msg', 'The preview could not be read from the disk copy.'));
+  }
+}
+
+pv.addEventListener('close', () => { pvToken++; clearPreviewUrl(); });
+$('#pv-close').addEventListener('click', () => pv.close());
+$('#pv-save').addEventListener('click', () => { if (pvItem) runSave([pvItem], 'file'); });
+
+// -- saving ---------------------------------------------------------------------------------------------------------------
+
+const sv = $('#save-dialog');
+sv.addEventListener('cancel', (e) => e.preventDefault());   // Esc must not close it mid-save
+
+function chosenMethod() {
+  const r = document.querySelector('input[name="dest"]:checked');
+  return r ? r.value : 'zip';
+}
+
+async function makeSink(method, items, total) {
+  if (method === 'folder') {
+    const root = await window.showDirectoryPicker({ mode: 'readwrite' });
+    return new FolderSink(root);
+  }
+  if (method === 'zip') return new ZipSink(await openZipTarget('FreeRecover-files.zip', total));
+  return new SingleSink(await openSingleTarget(items[0].name, items[0].size));
+}
+
+function makeCsv(rows) {
+  const lines = [['saved_as', 'original_path', 'size_bytes', 'condition', 'found_by', 'modified', 'note'].join(',')];
+  for (const r of rows) {
+    const it = r.it;
+    lines.push([
+      r.savedAs || '', it.kind === 'fs' ? it.ent.path : '', it.size, COND_LABEL[it.cond],
+      it.kind === 'fs' ? 'file system' : 'content', it.mtime ? it.mtime.toISOString() : '', r.error ? 'NOT SAVED: ' + r.error : '',
+    ].map(csvEscape).join(','));
+  }
+  return lines.join('\r\n') + '\r\n';
+}
+
+async function* guarded(iter, signal, onBytes) {
+  for await (const c of iter) {
+    if (signal.aborted) throw Object.assign(new Error('Stopped'), { name: 'AbortError' });
+    onBytes(c.length);
+    yield c;
+  }
+}
+
+function saveProblem(e) {
+  if (e instanceof TooBigForMemory) {
+    return 'This browser can only build ZIP files in memory, and the selection is too large for that. Select fewer files, or use Chrome or Edge on a computer.';
+  }
+  if (e && e.name === 'SecurityError') {
+    return 'The browser does not allow saving into that folder. Make a new folder, for example inside Documents, and choose that one.';
+  }
+  return 'Saving could not start' + (e && e.message ? ': ' + e.message : '.');
+}
+
+function showSaveDialog(title) {
+  $('#sv-title').textContent = title;
+  $('#sv-prog').value = 0;
+  $('#sv-line').textContent = '';
+  $('#sv-result').replaceChildren();
+  $('#sv-cancel').hidden = false;
+  $('#sv-done').hidden = true;
+  if (!sv.open) sv.showModal();
+}
+
+async function runSave(items, method) {
+  if (state.saving || !items.length) return;
+  const total = items.reduce((a, i) => a + i.size, 0);
+  let sink;
+  try {
+    sink = await makeSink(method, items, total);
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;       // the person closed the picker
+    showSaveDialog('Cannot save');
+    $('#sv-prog').hidden = true;
+    $('#sv-result').append(el('p', null, saveProblem(e)));
+    $('#sv-cancel').hidden = true;
+    $('#sv-done').hidden = false;
+    return;
+  }
+
+  pv.close();
+  state.saving = true;
+  updateSelectionUI();
+  const ctrl = new AbortController();
+  state.saveCtrl = ctrl;
+  showSaveDialog(items.length === 1 ? 'Saving 1 file' : `Saving ${items.length} files`);
+  $('#sv-prog').hidden = false;
+
+  const rows = [];
+  let saved = 0, bytes = 0, streak = 0, stopped = false, fatal = null;
+  try {
+    for (let i = 0; i < items.length; i++) {
+      if (ctrl.signal.aborted) { stopped = true; break; }
+      const it = items[i];
+      $('#sv-line').textContent = `File ${i + 1} of ${items.length}: ${it.name}`;
+      try {
+        const savedAs = await sink.save(partsFor(it), it.size, it.mtime, guarded(chunksFor(it), ctrl.signal, (n) => {
+          bytes += n;
+          $('#sv-prog').value = total ? Math.min(100, (bytes / total) * 100) : 100;
+        }));
+        rows.push({ it, savedAs });
+        saved++;
+        streak = 0;
+      } catch (e) {
+        if (e && e.name === 'AbortError') { stopped = true; break; }
+        console.error(e);
+        rows.push({ it, error: (e && e.message) || 'could not be read or written' });
+        if (++streak >= 5) { fatal = 'Saving stopped after repeated errors. The destination may be full or no longer available.'; break; }
+      }
+    }
+    $('#sv-line').textContent = 'Finishing';
+    await sink.finish(makeCsv(rows));
+  } catch (e) {
+    console.error(e);
+    fatal = fatal || ('Saving could not be completed: ' + ((e && e.message) || 'unknown error'));
+    try { await sink.abort?.(); } catch { /* nothing to clean up */ }
+  }
+
+  state.saving = false;
+  state.saveCtrl = null;
+  $('#sv-title').textContent = fatal ? 'Saving stopped' : stopped ? 'Saving stopped' : 'Files saved';
+  $('#sv-line').textContent = '';
+  $('#sv-prog').value = 100;
+  const out = $('#sv-result');
+  const target = sink.label ? ` to “${sink.label}”` : '';
+  out.append(el('p', null, `${saved} of ${items.length} ${items.length === 1 ? 'file' : 'files'} saved${target}.`));
+  if (fatal) out.append(el('p', null, fatal));
+  const check = rows.filter((r) => r.savedAs && (r.it.cond === 'check' || r.it.cond === 'deletedcheck'));
+  if (check.length) {
+    out.append(el('p', null, `${check.length} ${check.length === 1 ? 'file needs' : 'files need'} checking, because the disk’s layout had to be guessed or the space may have been reused:`));
+    const ul = el('ul');
+    for (const r of check.slice(0, 50)) ul.append(el('li', null, r.it.name));
+    out.append(ul);
+  }
+  const failed = rows.filter((r) => r.error);
+  if (failed.length) {
+    out.append(el('p', null, `${failed.length} could not be saved:`));
+    const ul = el('ul');
+    for (const r of failed.slice(0, 50)) ul.append(el('li', null, `${r.it.name}: ${r.error}`));
+    out.append(ul);
+  }
+  out.append(el('p', null, 'recovery_report.csv lists every file.'));
+  $('#sv-cancel').hidden = true;
+  $('#sv-done').hidden = false;
+  $('#sv-done').focus();
+  updateSelectionUI();
+}
+
+$('#save').addEventListener('click', () => {
+  const items = [...state.selected].map((id) => state.items[id]).filter((i) => i.cond !== 'lost');
+  runSave(items, chosenMethod());
+});
+$('#sv-cancel').addEventListener('click', () => { if (state.saveCtrl) state.saveCtrl.abort(); });
+$('#sv-done').addEventListener('click', () => { $('#sv-prog').hidden = false; sv.close(); });
+
+// save destination choices depend on the browser
+(function initDest() {
+  const radios = [...document.querySelectorAll('input[name="dest"]')];
+  if (!caps.folder) {
+    $('#dest-folder-l').hidden = true;
+    radios.find((r) => r.value === 'zip').checked = true;
+  } else {
+    radios.find((r) => r.value === 'folder').checked = true;
+  }
+})();
+
+// -- install, offline, updates ---------------------------------------------------------------------------------------------
+
+let installEvent = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installEvent = e;
+  $('#install-btn').hidden = false;
+});
+$('#install-btn').addEventListener('click', async () => {
+  if (!installEvent) return;
+  installEvent.prompt();
+  await installEvent.userChoice;
+  installEvent = null;
+  $('#install-btn').hidden = true;
+});
+window.addEventListener('appinstalled', () => { $('#install-btn').hidden = true; });
+
+if ('serviceWorker' in navigator) {
+  let reloading = false;
+  const offer = (worker) => {
+    $('#update').hidden = false;
+    $('#update-btn').onclick = () => { reloading = true; worker.postMessage('skip-waiting'); };
+  };
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloading) location.reload(); });
+  window.addEventListener('load', async () => {
+    try {
+      const reg = await navigator.serviceWorker.register('sw.js');
+      navigator.serviceWorker.ready.then(() => { $('#offline-chip').hidden = false; });
+      if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
+      reg.addEventListener('updatefound', () => {
+        const nw = reg.installing;
+        if (nw) nw.addEventListener('statechange', () => {
+          if (nw.state === 'installed' && navigator.serviceWorker.controller) offer(nw);
+        });
+      });
+    } catch (e) {
+      console.warn('Offline support is not available:', e);
+    }
+  });
+}
+
+// Double-clicking a .img file can open it here once the app is installed (Chrome and Edge on desktop).
+if ('launchQueue' in window) {
+  window.launchQueue.setConsumer(async (params) => {
+    if (!params.files || !params.files.length) return;
+    try { openFile(await params.files[0].getFile()); } catch (e) { console.warn(e); }
+  });
+}
+
+render();

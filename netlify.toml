@@ -1,0 +1,7 @@
+# Netlify: no build step needed except stamping the offline cache version.
+[build]
+  publish = "public"
+  command = "node scripts/stamp.mjs"
+
+[build.environment]
+  NODE_VERSION = "20"

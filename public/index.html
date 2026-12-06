@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>FreeRecover</title>
+  <meta name="description" content="Free file recovery for flash disks and memory cards. Works offline. Nothing is uploaded.">
+  <meta name="theme-color" content="#0e3b2e">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="preload" href="fonts/atkinson-hyperlegible-next-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/chakra-petch-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/app.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#results">Skip to your files</a>
+
+  <div class="board">
+    <header class="wrap top">
+      <a class="brand" href="./" aria-label="FreeRecover home">
+        <svg class="brand-mark" viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
+          <rect x="9" y="12" width="14" height="18" rx="3" fill="#f4f6f1"/>
+          <rect x="11" y="2" width="10" height="10" fill="#d9a520"/>
+          <rect x="13" y="4" width="2" height="4" fill="#0e3b2e"/>
+          <rect x="17" y="4" width="2" height="4" fill="#0e3b2e"/>
+          <circle cx="16" cy="21" r="4" fill="none" stroke="#0e3b2e" stroke-width="2"/>
+        </svg>
+        <span>FreeRecover</span>
+      </a>
+      <div class="top-actions">
+        <span id="offline-chip" class="chip" hidden>Works offline</span>
+        <button id="install-btn" class="btn btn-quiet" type="button" hidden>Install app</button>
+      </div>
+    </header>
+
+    <section class="wrap intro">
+      <h1>Get files back from a flash disk that asks you to format it</h1>
+      <p class="lede">Free, with no payment step. Your files stay on this device and nothing is uploaded.</p>
+    </section>
+
+    <section class="wrap" aria-label="Your disk copy">
+      <div class="drive" id="drive">
+        <input class="vh" type="file" id="file">
+        <div class="plug" aria-hidden="true"><i></i><i></i></div>
+        <div class="body">
+          <div class="empty-state" id="drive-empty">
+            <p class="drive-title">Drop a copy of your disk here</p>
+            <p class="drive-hint">A disk copy is one big file, usually ending in .img or .dd. <a href="#how" id="how-link">How to make one</a></p>
+            <div class="drive-actions">
+              <label class="btn btn-gold" for="file">Choose disk copy</label>
+            </div>
+          </div>
+
+          <div class="loaded-state" id="drive-loaded" hidden>
+            <div class="drive-file">
+              <p class="drive-title" id="drive-name"></p>
+              <p class="drive-hint" id="drive-size"></p>
+            </div>
+            <canvas id="map" class="map" aria-hidden="true"></canvas>
+            <p class="map-note">Each square is one slice of the disk.</p>
+            <ul class="legend" id="legend">
+              <li><i class="sw sw-named"></i>Files with names</li>
+              <li><i class="sw sw-content"></i>Found by content</li>
+              <li><i class="sw sw-deleted"></i>Deleted files</li>
+            </ul>
+            <div class="busy" id="busy" hidden>
+              <progress id="prog" max="100"></progress>
+              <p id="busy-text" class="busy-text"></p>
+              <button class="btn btn-ghost-light" id="cancel" type="button">Stop</button>
+            </div>
+            <p class="status" id="status" role="status" aria-live="polite"></p>
+            <div class="drive-actions" id="again" hidden>
+              <label class="btn btn-ghost-light" for="file">Open another disk copy</label>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <main>
+    <section class="wrap how" id="how">
+      <details id="how-details" open>
+        <summary>How to make a disk copy</summary>
+        <div class="how-body">
+          <p>A browser cannot read a USB drive directly, so you copy the whole disk into one file first and open that file here. The damaged disk is only read, never changed. Don&rsquo;t format it, and don&rsquo;t save anything onto it.</p>
+          <div class="how-grid">
+            <div>
+              <h3>Windows</h3>
+              <p>Use a free disk imaging tool such as Win32 Disk Imager. Choose the flash disk&rsquo;s drive letter, type a file name ending in .img, and select Read. Save the .img on a different drive than the flash disk.</p>
+            </div>
+            <div>
+              <h3>Linux</h3>
+              <p>Find the disk with <code>lsblk</code>, then run this, replacing <code>sdX</code> with your flash disk:</p>
+              <pre><code>sudo dd if=/dev/sdX of=flash.img bs=1M conv=noerror,sync status=progress</code></pre>
+            </div>
+            <div>
+              <h3>Mac</h3>
+              <p>Find the disk with <code>diskutil list</code>, unmount it with <code>diskutil unmountDisk /dev/diskN</code>, then run:</p>
+              <pre><code>sudo dd if=/dev/rdiskN of=flash.img bs=1m conv=noerror,sync</code></pre>
+            </div>
+          </div>
+          <p>On a phone? Make the copy on a computer first. Then open it here from any device.</p>
+        </div>
+      </details>
+    </section>
+
+    <section class="results" id="results" hidden aria-labelledby="results-title">
+      <div class="wrap">
+        <div class="results-head">
+          <h2 id="results-title">Your files</h2>
+          <p class="summary" id="summary"></p>
+        </div>
+
+        <div class="toolbar">
+          <div class="tabs" id="tabs" role="group" aria-label="Show">
+            <button class="tab" type="button" data-f="all" aria-pressed="true">All <span class="n">0</span></button>
+            <button class="tab" type="button" data-f="photos" aria-pressed="false">Photos <span class="n">0</span></button>
+            <button class="tab" type="button" data-f="docs" aria-pressed="false">Documents <span class="n">0</span></button>
+            <button class="tab" type="button" data-f="other" aria-pressed="false">Other <span class="n">0</span></button>
+            <button class="tab" type="button" data-f="deleted" aria-pressed="false">Deleted <span class="n">0</span></button>
+          </div>
+          <label class="search">
+            <span class="vh">Search by name</span>
+            <input id="q" type="search" placeholder="Search by name" autocomplete="off">
+          </label>
+        </div>
+
+        <div class="more" id="more">
+          <p>Missing something? These searches take longer.</p>
+          <div class="more-actions">
+            <button class="btn btn-line" id="btn-carve" type="button">Search by content</button>
+            <button class="btn btn-line" id="btn-deep" type="button">Look for lost folders</button>
+          </div>
+          <p class="more-note">Searching by content finds photos and documents even when the folder list is gone. The original names are lost.</p>
+        </div>
+
+        <div class="tablewrap">
+          <table class="files">
+            <caption class="vh">Recovered files</caption>
+            <thead>
+              <tr>
+                <th class="col-sel"><input type="checkbox" id="select-all" aria-label="Select all shown files"></th>
+                <th class="col-name" scope="col">Name</th>
+                <th class="col-size" scope="col">Size</th>
+                <th class="col-mod" scope="col">Modified</th>
+                <th class="col-cond" scope="col">Condition</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="empty" hidden>No files match this filter.</p>
+        <div class="showmore"><button class="btn btn-line" id="more-rows" type="button" hidden>Show more files</button></div>
+      </div>
+    </section>
+
+    <div class="savebar" id="savebar" hidden>
+      <div class="wrap savebar-in">
+        <p class="sel" id="sel-text" aria-live="polite">No files selected</p>
+        <fieldset class="dest" id="dest">
+          <legend class="vh">Save as</legend>
+          <label id="dest-folder-l"><input type="radio" name="dest" value="folder"> A folder</label>
+          <label><input type="radio" name="dest" value="zip"> One ZIP file</label>
+        </fieldset>
+        <button class="btn btn-gold" id="save" type="button" disabled>Save files</button>
+        <p class="warn">Save to a different drive than the damaged flash disk.</p>
+      </div>
+    </div>
+  </main>
+
+  <footer class="wrap foot">
+    <p>FreeRecover is free and open source. It reads the disk copy and never changes it. Files that were overwritten cannot be recovered by any software.</p>
+  </footer>
+
+  <div class="update" id="update" hidden>
+    <span>A new version is ready.</span>
+    <button class="btn btn-gold" id="update-btn" type="button">Reload to update</button>
+  </div>
+
+  <dialog id="preview" aria-labelledby="pv-title">
+    <div class="dlg-head">
+      <h2 id="pv-title"></h2>
+      <button class="btn btn-quiet-dark" id="pv-close" type="button">Close</button>
+    </div>
+    <div class="pv-body" id="pv-body"></div>
+    <dl class="pv-facts" id="pv-facts"></dl>
+    <div class="dlg-foot"><button class="btn btn-gold" id="pv-save" type="button">Save this file</button></div>
+  </dialog>
+
+  <dialog id="save-dialog" aria-labelledby="sv-title">
+    <h2 id="sv-title">Saving files</h2>
+    <progress id="sv-prog" max="100"></progress>
+    <p id="sv-line" class="sv-line" aria-live="polite"></p>
+    <div id="sv-result" class="sv-result"></div>
+    <div class="dlg-foot">
+      <button class="btn btn-line" id="sv-cancel" type="button">Stop saving</button>
+      <button class="btn btn-gold" id="sv-done" type="button" hidden>Done</button>
+    </div>
+  </dialog>
+
+  <noscript><p class="wrap">FreeRecover needs JavaScript to run.</p></noscript>
+</body>
+</html>
