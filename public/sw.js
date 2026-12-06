@@ -19,6 +19,8 @@ const FILES = [
   'js/engine/carve.js',
   'js/engine/fatfs.js',
   'js/engine/ntfs.js',
+  'js/engine/mapfile.js',
+  'js/engine/advisor.js',
   'js/engine/sha256.js',
   'js/engine/validate.js',
   'js/engine/tasks.js',

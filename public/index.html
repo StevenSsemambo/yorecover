@@ -102,6 +102,13 @@
               <pre><code>sudo dd if=/dev/rdiskN of=flash.img bs=1m conv=noerror,sync</code></pre>
             </div>
           </div>
+          <div class="how-yoimage">
+            <h3>Failing, damaged or clicking disk? Use YoImage</h3>
+            <p>YoImage is a small free program from the same project. It copies the healthy parts first, then approaches damaged parts carefully, retries them, and writes a map of what could not be read. Get it from the project&rsquo;s Releases page on GitHub. Run it as administrator:</p>
+            <pre><code>yoimage --list
+yoimage /dev/sdX flash.img --hash      (Linux and Mac; on Windows use a number or drive letter, like 1 or E:)</code></pre>
+            <p>If it stops, run the same command again and it continues. Open <code>flash.img</code> here, then choose <em>Load bad-sector map</em> and pick <code>flash.img.map</code>.</p>
+          </div>
           <p>On a phone? Make the copy on a computer first. Then open it here from any device.</p>
         </div>
       </details>
@@ -113,6 +120,12 @@
           <h2 id="results-title">Your files</h2>
           <p class="summary" id="summary"></p>
         </div>
+
+        <section class="advisor" id="advisor" hidden aria-labelledby="advisor-title">
+          <h3 id="advisor-title">What to expect</h3>
+          <p class="advisor-headline" id="advisor-headline"></p>
+          <ul class="advisor-list" id="advisor-list"></ul>
+        </section>
 
         <div class="toolbar">
           <div class="tabs" id="tabs" role="group" aria-label="Show">
@@ -135,8 +148,10 @@
             <button class="btn btn-line" id="btn-carve" type="button">Search by content</button>
             <button class="btn btn-line" id="btn-deep" type="button">Look for lost folders</button>
             <button class="btn btn-line" id="btn-hash" type="button">Fingerprint disk copy</button>
+            <button class="btn btn-line" id="btn-map" type="button">Load bad-sector map</button>
+            <input id="map-file" type="file" accept=".map,.log,.txt" hidden>
           </div>
-          <p class="more-note">Searching by content finds photos, videos, voice notes, documents, databases and archives even when the folder list is gone. The original names are lost. The fingerprint (SHA-256) proves later that the disk copy was not changed.</p>
+          <p class="more-note">Searching by content finds photos, videos, voice notes, documents, databases and archives even when the folder list is gone. The original names are lost. The fingerprint (SHA-256) proves later that the disk copy was not changed. If you made the copy with YoImage, load its .map file so files that sat on unreadable sectors are marked.</p>
           <p class="more-note hash-out" id="hash-out"></p>
         </div>
 

@@ -1,0 +1,10 @@
+# Mapfile. Created by YoImage 1.0.0
+# Command line: yoimage s.raw s.img --simulate-bad 300K+4K,1M+512 --block-size 64K
+# current_pos  current_status  current_pass
+0x00200000     +               5
+#      pos        size  status
+0x00000000  0x0004B000  +
+0x0004B000  0x00001000  -
+0x0004C000  0x000B4000  +
+0x00100000  0x00000200  -
+0x00100200  0x000FFE00  +

@@ -53,7 +53,7 @@ const state = {
   items: [], keys: new Set(), startOffsets: new Set(), carveCounts: {}, dupes: 0,
   selected: new Set(), filter: 'all', q: '', shown: PAGE, filtered: [],
   busy: false, ctrl: null, job: null, carved: false, deep: false, saving: false, scanFrac: 0,
-  gen: 0, imageHash: null,
+  gen: 0, imageHash: null, map: null,
 };
 
 // -- helpers ---------------------------------------------------------------------------
@@ -137,6 +137,10 @@ function addItem(it) {
   it.gen = state.gen;
   it.cat = catOf(it.ext);
   state.items.push(it);
+  if (state.map && it.cond !== 'lost' && it.cond !== 'unsupported') {
+    it.badBytes = E.mapOverlap(state.map, itemRanges(it));
+    if (it.badBytes > 0) it.health = { status: 'bad', reason: `${E.formatBytes(it.badBytes)} of this file sat on sectors the disk could not read, so it is damaged` };
+  }
   scheduleRender();
   scheduleMap();
 }
@@ -229,6 +233,67 @@ function rowFor(it) {
   return tr;
 }
 
+// -- the bad-sector map (from YoImage or ddrescue) and the Recovery Advisor ------------------------
+
+function itemRanges(it) {
+  if (it.kind === 'carved') return [[it.offset, it.size]];
+  const vol = state.volumes[it.vIdx];
+  return vol ? vol.fileRuns(it.ent).runs : [];
+}
+
+/** Mark every file that sat on sectors the imager could not read. */
+function applyMap() {
+  if (!state.map) return 0;
+  let n = 0;
+  for (const it of state.items) {
+    it.badBytes = isLost(it) ? 0 : E.mapOverlap(state.map, itemRanges(it));
+    if (it.badBytes > 0) {
+      n++;
+      it.health = { status: 'bad', reason: `${E.formatBytes(it.badBytes)} of this file sat on sectors the disk could not read, so it is damaged` };
+    } else if (it.health && /sat on sectors/.test(it.health.reason || '')) {
+      it.health = null;
+      it.checked = null;
+    }
+  }
+  return n;
+}
+
+async function runAdvisor() {
+  if (!state.src) return;
+  const gen = state.gen;
+  try {
+    const r = await E.analyzeImage(state.src, { volumes: state.volumes, map: state.map });
+    if (gen !== state.gen) return;
+    const box = $('#advisor');
+    box.dataset.outlook = r.outlook;
+    $('#advisor-headline').textContent = r.headline;
+    const ul = $('#advisor-list');
+    ul.replaceChildren(...r.findings.map((f) => el('li', 'lv-' + f.level, f.text)));
+    box.hidden = false;
+  } catch { /* the advisor is a bonus: never block recovery */ }
+}
+
+async function loadMapFile(file) {
+  if (!state.file) { setStatus('Open the disk copy first, then load its map.'); return; }
+  try {
+    state.map = E.parseMapfile(await file.text(), state.file.size);
+  } catch (e) {
+    state.map = null;
+    setStatus(e.message);
+    return;
+  }
+  const n = applyMap();
+  for (const row of $('#rows').querySelectorAll('tr[data-id]')) {
+    const it = state.items[Number(row.dataset.id)];
+    if (it) fillChecked(row, it);
+  }
+  render();
+  await runAdvisor();
+  setStatus(state.map.unreadable
+    ? `Map loaded: ${E.formatBytes(state.map.unreadable)} could not be read from the original drive. ${n} ${n === 1 ? 'file touches' : 'files touch'} those sectors and ${n === 1 ? 'is' : 'are'} marked as damaged.`
+    : 'Map loaded: every sector of the original drive was read.');
+}
+
 // -- integrity checks and thumbnails, done lazily for the rows on screen ---------------------------
 
 const healthText = (h) => (h && h.status === 'ok' ? 'Checked: intact' : h && h.status === 'bad' ? 'Checked: damaged' : '');
@@ -282,7 +347,9 @@ async function checkItem(it) {
       res = { status: 'bad', reason: 'the picture cannot be opened' };
     }
   }
-  it.health = res;
+  it.health = it.badBytes > 0
+    ? { status: 'bad', reason: `${E.formatBytes(it.badBytes)} of this file sat on sectors the disk could not read, so it is damaged` }
+    : res;
 }
 
 async function pumpChecks() {
@@ -395,6 +462,7 @@ function setBusy(on) {
   $('#btn-carve').disabled = on || state.carved;
   $('#btn-deep').disabled = on || state.deep || !state.volumes.some((v) => v.kind.startsWith('FAT'));
   $('#btn-hash').disabled = on || !state.file;
+  $('#btn-map').disabled = on || !state.file;
   $('#again').hidden = on || !state.file;
   if (!on) $('#prog').value = 0;
   updateSelectionUI();
@@ -443,6 +511,7 @@ function afterJob() {
 async function jobFileSystem(signal) {
   setStatus('');
   state.volumes = await E.findVolumes(state.src, { signal, onProgress });
+  runAdvisor();                                       // runs alongside the search; never blocks it
   if (!state.volumes.length) {
     setStatus('No file system was found, so this search uses file contents. Original names cannot be recovered this way.');
     await jobCarve(signal);
@@ -544,8 +613,9 @@ function resetState() {
   Object.assign(state, {
     file: null, src: null, volumes: [], items: [], filtered: [], selected: new Set(), keys: new Set(),
     startOffsets: new Set(), carveCounts: {}, dupes: 0, filter: 'all', q: '', shown: PAGE,
-    carved: false, deep: false, scanFrac: 0, imageHash: null,
+    carved: false, deep: false, scanFrac: 0, imageHash: null, map: null,
   });
+  $('#advisor').hidden = true;
   state.gen++;
   checkQueue.length = 0;
   $('#hash-out').textContent = '';
@@ -586,6 +656,8 @@ $('#file').addEventListener('change', (e) => {
 $('#cancel').addEventListener('click', () => state.ctrl && state.ctrl.abort());
 $('#btn-carve').addEventListener('click', () => { if (state.src && !state.busy) runJob((s) => jobCarve(s)); });
 $('#btn-deep').addEventListener('click', () => { if (state.src && !state.busy) runJob((s) => jobDeep(s)); });
+$('#btn-map').addEventListener('click', () => $('#map-file').click());
+$('#map-file').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadMapFile(f); });
 $('#btn-hash').addEventListener('click', () => { if (state.src && !state.busy) runJob((s) => jobHash(s)); });
 $('#how-link').addEventListener('click', () => { $('#how-details').open = true; });
 

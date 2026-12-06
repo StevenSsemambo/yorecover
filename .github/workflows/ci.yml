@@ -6,7 +6,7 @@ on:
   pull_request:
 
 jobs:
-  test:
+  web:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,8 +16,27 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: JavaScript engine, ZIP writer, formats, offline-cache checks
+      - name: JavaScript engine, formats, NTFS, advisor, ZIP writer, offline-cache checks
         run: npm test
       - name: Python reference engine
         working-directory: python
         run: python -m unittest test_yorecover test_fatfs
+
+  imager:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - name: Vet and test YoImage
+        working-directory: native/yoimage
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+      - name: Check it builds for every platform
+        working-directory: native/yoimage
+        run: |
+          for t in linux/amd64 linux/arm64 windows/amd64 windows/386 darwin/arm64 darwin/amd64; do
+            GOOS=${t%/*} GOARCH=${t#*/} CGO_ENABLED=0 go build -o /dev/null .
+          done

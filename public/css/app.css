@@ -404,3 +404,19 @@ dialog::backdrop { background: rgba(5, 20, 14, .65); }
 .hash-out:empty { display: none; }
 .pv-body video { display: block; max-width: 100%; max-height: 55vh; }
 .pv-body audio { width: min(28rem, 100%); margin: 1.5rem 1rem; }
+
+/* Recovery Advisor and YoImage */
+.advisor { margin: 0 0 1.25rem; padding: 1rem 1.25rem; background: var(--surface); border: 1px solid var(--line); border-left-width: .4rem; border-radius: .5rem; }
+.advisor h3 { margin: 0 0 .25rem; font-size: 1rem; font-family: var(--font-display); letter-spacing: .02em; }
+.advisor-headline { margin: 0 0 .5rem; font-weight: 700; }
+.advisor[data-outlook="good"] { border-left-color: var(--good); }
+.advisor[data-outlook="partial"], .advisor[data-outlook="unclear"] { border-left-color: var(--warn); }
+.advisor[data-outlook="poor"] { border-left-color: var(--bad); }
+.advisor-list { margin: 0; padding: 0; list-style: none; display: grid; gap: .4rem; max-width: 75ch; }
+.advisor-list li { padding-left: 1.5rem; position: relative; color: var(--ink-2); }
+.advisor-list li::before { content: ""; position: absolute; left: .25rem; top: .55em; width: .6rem; height: .6rem; border-radius: 50%; background: var(--line); }
+.advisor-list .lv-good::before { background: var(--good); }
+.advisor-list .lv-warn::before { background: var(--warn); }
+.advisor-list .lv-bad::before { background: var(--bad); }
+.how-yoimage { margin-block: 1rem; padding: 1rem 1.25rem; border: 1px solid var(--trace); border-radius: .5rem; background: color-mix(in srgb, var(--trace) 8%, transparent); }
+.how-yoimage h3 { margin: 0 0 .25rem; font-size: 1.05rem; }

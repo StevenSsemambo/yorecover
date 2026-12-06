@@ -4,6 +4,8 @@ export * from './source.js';
 export { Sha256, sha256Hex } from './sha256.js';
 export { verifyBytes, verifyChunks, VERIFY_MAX_BYTES } from './validate.js';
 export { runTask } from './tasks.js';
+export { parseMapfile, mapOverlap } from './mapfile.js';
+export { analyzeImage } from './advisor.js';
 export { FILE_TYPES, selectTypes, scanHeaders, findFiles, carvedChunks, findForward } from './carve.js';
 export { NtfsVolume, NtfsError, parseNtfsBoot, parseRecycleI, normalizeOrig } from './ntfs.js';
 export {

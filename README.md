@@ -32,6 +32,12 @@ File systems: FAT12, FAT16, FAT32, exFAT and NTFS. Overwritten data cannot be re
 
 NTFS notes: files compressed or encrypted by Windows (EFS, BitLocker) are listed but marked "not supported yet", because saving their raw bytes would produce unusable files. Alternate data streams are ignored. If the main file table is damaged, its backup copy is used.
 
+## Failing disks: YoImage, the Recovery Advisor and the bad-sector map
+
+- **YoImage** (`native/yoimage`, a small program for Windows, Mac and Linux) makes the disk copy from a failing drive the careful way: healthy parts first, damaged parts approached gradually, retries, and a map of what could not be read. Stop it and run it again to continue. It never writes to the drive. See its [README](native/yoimage/README.md).
+- **Load bad-sector map.** Give YoRecover the `.map` file (YoImage's or GNU ddrescue's) and every file that sat on unreadable sectors is marked *damaged*, instead of looking fine.
+- **Recovery Advisor.** Before you look at any file, a card says what to expect and why: whether a readable file system was found, whether the disk is encrypted (BitLocker, LUKS), blank or erased (what TRIM, wiping and factory resets leave), unreadable, or just looks like random data. It describes what the disk looks like. It never promises.
+
 ## Checking and proving what you recovered
 
 - **Integrity check.** Rows on screen are checked in the background. Formats that carry their own checksums are verified exactly (PNG chunks, every file inside a ZIP/DOCX/XLSX/PPTX, 7-Zip headers, Ogg pages). Pictures must also open and display, and JPEGs with blanked-out stretches are flagged. Each file shows *Checked: intact* or *Checked: damaged*; files that cannot be checked automatically say nothing rather than guess.
@@ -61,7 +67,8 @@ The build command matters: it gives every release its own offline cache, so peop
 
 ```bash
 npm start            # http://localhost:8080 (applies the same headers as Netlify)
-npm test             # engine, new formats, integrity checks, ZIP writer and offline-cache checks (Node 18+, no dependencies)
+npm test             # engine, formats, NTFS, advisor, integrity checks, ZIP writer and offline-cache checks (Node 18+, no dependencies)
+(cd native/yoimage && go test ./...)   # the imager (Go 1.21+)
 cd python && python3 -m unittest test_yorecover test_fatfs   # the Python reference engine
 pip install playwright && playwright install chromium && npm run e2e   # full browser test
 ```
@@ -84,9 +91,12 @@ public/            the app (this folder is what gets deployed)
     validate.js      integrity checks (the CRCs the formats carry)
     sha256.js        streaming SHA-256
     tasks.js         the jobs the worker runs (also used directly in tests)
+    mapfile.js       reads YoImage / ddrescue maps
+    advisor.js       the Recovery Advisor
 scripts/           serve.mjs (dev server), stamp.mjs (deploy-time cache version)
 test/              engine, formats and ZIP tests (Node) and the browser test (Playwright)
 testdata/          small disk images and expected hashes
+native/yoimage/   YoImage, the careful disk imager (Go)
 python/            the original command-line tool (also useful for making disk copies), and the fixture builders
 ```
 
@@ -108,7 +118,7 @@ Code: MIT (see `LICENSE`). Fonts: Atkinson Hyperlegible Next and Chakra Petch, b
 ## Roadmap
 
 1. ~~NTFS reader and Recycle Bin recovery~~ (done). Still to do for NTFS: compressed files (LZNT1), the USN journal, shadow copies.
-2. A small native companion app that reads physical drives and makes the disk copy itself, with bad-sector retries and a map of unreadable areas.
-3. Recovery Advisor: look at the disk copy first and say honestly what is likely recoverable (blanked areas from TRIM, encryption signatures).
+2. ~~Native imager with bad-sector retries and a map~~ (done: YoImage). Still to do: test on real failing hardware and on Windows and Mac; read-only "hardware mode" guidance for drives that click.
+3. ~~Recovery Advisor~~ (done). Still to do: ext4, APFS and HFS+ readers, so those disks get file names too.
 4. Fragment-aware carving and an on-device AI fragment classifier, adopted only if public benchmarks show it helps.
 5. Public benchmark images and results against other recovery tools.
