@@ -1,4 +1,4 @@
-"""Tests for FreeRecover. Run:  python -m unittest -v test_freerecover
+"""Tests for YoRecover. Run:  python -m unittest -v test_yorecover
 
 They build a fake 6 MB flash disk full of random junk, wipe the first 64 KB
 (like a destroyed file table), hide known files inside it, and check that the
@@ -14,7 +14,7 @@ import unittest
 import zipfile
 import zlib
 
-import freerecover as fr
+import yorecover as fr
 
 SECTOR = 512
 

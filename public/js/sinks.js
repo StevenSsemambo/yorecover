@@ -1,6 +1,6 @@
 // Where recovered files are saved. Three destinations, one small interface:
 //   sink.save(pathParts, size, mtime, asyncIterableOfChunks) -> saved path
-//   sink.finish(reportCsv)
+//   sink.finish(reportCsv, summaryText)
 // Names never overwrite anything: duplicates (and files already in the chosen folder)
 // get " (2)", " (3)" ... added.
 
@@ -97,10 +97,12 @@ export class FolderSink {
     return [...dirParts, name].join('/');
   }
 
-  async finish(csv) {
-    await this.save(['recovery_report.csv'], csv.length, null, (async function* () {
-      yield new TextEncoder().encode(csv);
+  async finish(csv, summary) {
+    const put = (name, text) => this.save([name], text.length, null, (async function* () {
+      yield new TextEncoder().encode(text);
     })());
+    await put('recovery_report.csv', csv);
+    if (summary) await put('recovery_summary.txt', summary);
   }
 }
 
@@ -120,9 +122,12 @@ export class ZipSink {
     return u.join('/');
   }
 
-  async finish(csv) {
-    const bytes = new TextEncoder().encode(csv);
-    await this.save(['recovery_report.csv'], bytes.length, new Date(), (async function* () { yield bytes; })());
+  async finish(csv, summary) {
+    for (const [name, text] of [['recovery_report.csv', csv], ['recovery_summary.txt', summary]]) {
+      if (text == null) continue;
+      const bytes = new TextEncoder().encode(text);
+      await this.save([name], bytes.length, new Date(), (async function* () { yield bytes; })());
+    }
     await this.zip.finish();
     await this.target.close();
   }

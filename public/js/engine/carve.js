@@ -2,7 +2,7 @@
 // Finds the start of known file types and works out where each file ends by
 // reading its internal structure, so results are complete, valid files.
 
-import { u16, u32, u32be, u16be, ascii, eq, MB, latin1, yieldUI, checkAbort } from './util.js';
+import { u16, u32, u64, u32be, u16be, u64be, ascii, eq, MB, latin1, yieldUI, checkAbort, crc32 } from './util.js';
 
 // -- searching ---------------------------------------------------------------
 
@@ -225,14 +225,204 @@ async function zipEnd(src, start, maxEnd) {
   }
 }
 
+// -- MP4 / MOV / M4A / 3GP / HEIC (ISO base media: a sequence of boxes) ---------------------
+
+const BMFF_BOXES = new Set(['ftyp', 'moov', 'mdat', 'free', 'skip', 'wide', 'moof', 'mfra', 'sidx', 'styp',
+  'pdin', 'meta', 'uuid', 'udta', 'junk', 'pnot', 'ssix', 'prft', 'emsg']);
+const BRAND_EXT = (b) => {
+  if (/^(heic|heix|heim|heis|hevc|hevx|mif1|msf1)$/.test(b)) return 'heic';
+  if (/^(avif|avis)$/.test(b)) return 'avif';
+  if (/^M4[AB] $/.test(b)) return 'm4a';
+  if (b === 'M4V ' || b === 'M4VH' || b === 'M4VP') return 'm4v';
+  if (b === 'qt  ') return 'mov';
+  if (/^3g2/.test(b)) return '3g2';
+  if (/^3g[pe]/.test(b)) return '3gp';
+  return 'mp4';
+};
+
+async function isoEnd(src, start, maxEnd) {
+  let pos = start, sawIndex = false, sawMdat = false, ext = 'mp4';
+  for (let n = 0; n < 200000 && pos + 8 <= maxEnd; n++) {
+    const h = await src.read(pos, 16);
+    if (h.length < 8) break;
+    let size = u32be(h, 0);
+    const type = latin1(h.subarray(4, 8));
+    if (n === 0 && type !== 'ftyp') return null;
+    if (!BMFF_BOXES.has(type)) break;
+    let hdr = 8;
+    if (size === 1) {
+      if (h.length < 16) break;
+      size = u64be(h, 8);
+      hdr = 16;
+    } else if (size === 0) {
+      return null;                                   // "to the end of the file": length unknowable
+    }
+    if (size < hdr || pos + size > maxEnd) return null;   // truncated or damaged
+    if (n === 0) {
+      if (size < 16) return null;
+      ext = BRAND_EXT(latin1(h.subarray(8, 12)));
+    }
+    if (type === 'moov' || type === 'moof' || type === 'meta') sawIndex = true;
+    if (type === 'mdat') sawMdat = true;
+    pos += size;
+  }
+  return sawIndex && sawMdat && pos - start >= 32 ? { length: pos - start, ext } : null;
+}
+
+// -- Ogg (Opus voice notes, Vorbis) ---------------------------------------------------------
+
+const OGGS = ascii('OggS');
+
+async function oggEnd(src, start, maxEnd) {
+  let pos = start, seq = -1, serial = null, ext = 'ogg';
+  for (let n = 0; n < 5000000 && pos + 27 <= maxEnd; n++) {
+    const h = await src.read(pos, 27);
+    if (h.length < 27 || !eq(h, 0, OGGS) || h[4] !== 0) return null;
+    const sn = u32(h, 14), sq = u32(h, 18), nseg = h[26];
+    if (serial === null) serial = sn; else if (sn !== serial) return null;
+    if (seq >= 0 && sq !== seq + 1) return null;
+    seq = sq;
+    const segs = await src.read(pos + 27, nseg);
+    if (segs.length < nseg) return null;
+    let body = 0;
+    for (let i = 0; i < nseg; i++) body += segs[i];
+    if (n === 0) {
+      const first = await src.read(pos + 27 + nseg, 8);
+      if (eq(first, 0, ascii('OpusHead'))) ext = 'opus';
+    }
+    pos += 27 + nseg + body;
+    if (pos > maxEnd) return null;
+    if (h[5] & 4) return { length: pos - start, ext };    // end-of-stream page
+  }
+  return null;
+}
+
+// -- RIFF (WAV, AVI, WebP) ------------------------------------------------------------------
+
+async function riffEnd(src, start, maxEnd) {
+  const h = await src.read(start, 16);
+  if (h.length < 16) return null;
+  const size = u32(h, 4), kind = latin1(h.subarray(8, 12)), first = latin1(h.subarray(12, 16));
+  let ext = null;
+  if (kind === 'WAVE' && first === 'fmt ') ext = 'wav';
+  else if (kind === 'AVI ' && first === 'LIST') ext = 'avi';
+  else if (kind === 'WEBP' && /^VP8[ LX]$/.test(first)) ext = 'webp';
+  if (!ext || size < 12) return null;
+  const total = size + 8;
+  return start + total <= maxEnd ? { length: total, ext } : null;
+}
+
+// -- BMP ----------------------------------------------------------------------------------------
+
+async function bmpEnd(src, start, maxEnd) {
+  const h = await src.read(start, 30);
+  if (h.length < 30) return null;
+  const size = u32(h, 2), reserved = u32(h, 6), dataOff = u32(h, 10), dib = u32(h, 14);
+  if (reserved !== 0 || ![12, 40, 52, 56, 64, 108, 124].includes(dib)) return null;
+  if (dataOff < 14 + dib || size < dataOff || start + size > maxEnd) return null;
+  return { length: size, ext: 'bmp' };
+}
+
+// -- SQLite (WhatsApp, contacts, SMS, browser data on phones) -------------------------------------
+
+const SQLITE_MAGIC = ascii('SQLite format 3\0');
+
+async function sqliteEnd(src, start, maxEnd) {
+  const h = await src.read(start, 100);
+  if (h.length < 100) return null;
+  let page = u16be(h, 16);
+  if (page === 1) page = 65536;
+  if (page < 512 || (page & (page - 1)) !== 0) return null;
+  const pages = u32be(h, 28);
+  if (!pages || u32be(h, 24) !== u32be(h, 92)) return null;    // size in header is only valid if these match
+  if (![1, 2].includes(h[18]) || ![1, 2].includes(h[19]) || ![1, 2, 3].includes(u32be(h, 56))) return null;
+  const length = page * pages;
+  return start + length <= maxEnd ? { length, ext: 'sqlite' } : null;
+}
+
+// -- 7-Zip --------------------------------------------------------------------------------------------
+
+async function sevenZipEnd(src, start, maxEnd) {
+  const h = await src.read(start, 32);
+  if (h.length < 32 || h[6] !== 0) return null;
+  if (crc32(h.subarray(12, 32)) !== u32(h, 8)) return null;     // the start header is self-checking
+  const length = 32 + u64(h, 12) + u64(h, 20);
+  return start + length <= maxEnd ? { length, ext: '7z' } : null;
+}
+
+// -- Old Microsoft Office (DOC, XLS, PPT) and Outlook MSG: OLE compound files -----------------------
+
+const OLE_FREE = 0xFFFFFFFF;
+
+async function oleEnd(src, start, maxEnd) {
+  const h = await src.read(start, 512);
+  if (h.length < 512) return null;
+  const major = u16(h, 26), shift = u16(h, 30);
+  if (u16(h, 28) !== 0xFFFE || u16(h, 32) !== 6) return null;
+  if (!((major === 3 && shift === 9) || (major === 4 && shift === 12))) return null;
+  const ss = 1 << shift, per = ss / 4;
+  const nFat = u32(h, 44), dirStart = u32(h, 48);
+  let difat = u32(h, 68), nDifat = u32(h, 72);
+  if (nFat === 0 || nFat > 2048) return null;
+  const fatIds = [];
+  for (let i = 0; i < 109 && fatIds.length < nFat; i++) fatIds.push(u32(h, 76 + i * 4));
+  while (fatIds.length < nFat && nDifat-- > 0 && difat < 0xFFFFFFFA) {
+    const d = await src.read(start + (difat + 1) * ss, ss);
+    if (d.length < ss) return null;
+    for (let i = 0; i < per - 1 && fatIds.length < nFat; i++) fatIds.push(u32(d, i * 4));
+    difat = u32(d, ss - 4);
+  }
+  if (fatIds.length < nFat) return null;
+  const fat = new Uint32Array(nFat * per);
+  let lastUsed = -1;
+  for (let k = 0; k < nFat; k++) {
+    const at = start + (fatIds[k] + 1) * ss;
+    if (at + ss > maxEnd) return null;
+    const d = await src.read(at, ss);
+    if (d.length < ss) return null;
+    for (let j = 0; j < per; j++) {
+      const v = u32(d, j * 4);
+      fat[k * per + j] = v;
+      if (v !== OLE_FREE) lastUsed = k * per + j;
+    }
+  }
+  const length = (lastUsed + 2) * ss;
+  if (lastUsed < 0 || start + length > maxEnd) return null;
+  // The directory names the document kind.
+  const names = [];
+  let sec = dirStart;
+  for (let n = 0; n < 16 && sec < fat.length && sec < 0xFFFFFFFA; n++) {
+    const d = await src.read(start + (sec + 1) * ss, ss);
+    if (d.length < ss) break;
+    for (let o = 0; o + 128 <= d.length; o += 128) {
+      const nl = u16(d, o + 64);
+      if (nl >= 2 && nl <= 64) names.push(new TextDecoder('utf-16le').decode(d.subarray(o, o + nl - 2)));
+    }
+    sec = fat[sec];
+  }
+  let ext = 'ole';
+  if (names.includes('WordDocument')) ext = 'doc';
+  else if (names.includes('Workbook') || names.includes('Book')) ext = 'xls';
+  else if (names.includes('PowerPoint Document')) ext = 'ppt';
+  else if (names.includes('__properties_version1.0')) ext = 'msg';
+  return { length, ext };
+}
+
 // -- the table, scanning and carving -------------------------------------------------
 
 export const FILE_TYPES = [
   { name: 'jpg', label: 'Photos (JPG)', header: Uint8Array.of(0xFF, 0xD8, 0xFF), finder: jpegEnd, maxSize: 64 * MB },
   { name: 'png', label: 'Images (PNG)', header: Uint8Array.of(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A), finder: pngEnd, maxSize: 64 * MB },
   { name: 'gif', label: 'Images (GIF)', header: ascii('GIF8'), finder: gifEnd, maxSize: 32 * MB },
+  { name: 'bmp', label: 'Images (BMP)', header: ascii('BM'), finder: bmpEnd, maxSize: 64 * MB },
   { name: 'pdf', label: 'PDF documents', header: ascii('%PDF-'), finder: pdfEnd, maxSize: 256 * MB },
   { name: 'zip', label: 'Word/Excel/PowerPoint/ZIP', header: Uint8Array.of(0x50, 0x4B, 0x03, 0x04), finder: zipEnd, maxSize: 1024 * MB },
+  { name: 'ole', label: 'Old Word/Excel/PowerPoint (DOC, XLS, PPT)', header: Uint8Array.of(0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1), finder: oleEnd, maxSize: 256 * MB },
+  { name: 'mp4', label: 'Videos, phone photos and audio (MP4, MOV, 3GP, M4A, HEIC)', header: ascii('ftyp'), headerOffset: 4, finder: isoEnd, maxSize: 8192 * MB },
+  { name: 'ogg', label: 'Voice notes and audio (Opus, OGG)', header: ascii('OggS'), finder: oggEnd, maxSize: 512 * MB },
+  { name: 'riff', label: 'Audio, video and images (WAV, AVI, WebP)', header: ascii('RIFF'), finder: riffEnd, maxSize: 4096 * MB },
+  { name: 'sqlite', label: 'Databases (SQLite: WhatsApp, contacts, SMS)', header: SQLITE_MAGIC, finder: sqliteEnd, maxSize: 2048 * MB },
+  { name: '7z', label: '7-Zip archives', header: Uint8Array.of(0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C), finder: sevenZipEnd, maxSize: 2048 * MB },
 ];
 
 export function selectTypes(names) {
@@ -246,8 +436,8 @@ export function selectTypes(names) {
 /** Pass 1: every offset where a file header appears. Files sit on sector
  *  boundaries, so by default only multiples of `align` (512) are checked. */
 export async function scanHeaders(src, types, { align = 512, onProgress, signal } = {}) {
-  const hdrs = types.map((t) => ({ name: t.name, h: t.header }));
-  const maxLen = Math.max(...hdrs.map((x) => x.h.length));
+  const hdrs = types.map((t) => ({ name: t.name, h: t.header, o: t.headerOffset || 0 }));
+  const maxLen = Math.max(...hdrs.map((x) => x.o + x.h.length));
   const CHUNK = 8 * MB;
   const hits = [];
   for (let pos = 0; pos < src.size; pos += CHUNK) {
@@ -257,15 +447,16 @@ export async function scanHeaders(src, types, { align = 512, onProgress, signal 
     const startI = (align - (pos % align)) % align;
     if (align >= 16) {
       for (let i = startI; i < limit; i += align) {
-        const b = data[i];
-        for (const x of hdrs) if (b === x.h[0] && eq(data, i, x.h)) hits.push([pos + i, x.name]);
+        for (const x of hdrs) if (data[i + x.o] === x.h[0] && eq(data, i + x.o, x.h)) hits.push([pos + i, x.name]);
       }
     } else {
       for (const x of hdrs) {
-        let i = data.indexOf(x.h[0]);
-        while (i !== -1 && i < limit) {
-          if ((pos + i) % align === 0 && eq(data, i, x.h)) hits.push([pos + i, x.name]);
-          i = data.indexOf(x.h[0], i + 1);
+        let j = data.indexOf(x.h[0], x.o);
+        while (j !== -1) {
+          const i = j - x.o;
+          if (i >= limit) break;
+          if ((pos + i) % align === 0 && eq(data, j, x.h)) hits.push([pos + i, x.name]);
+          j = data.indexOf(x.h[0], j + 1);
         }
       }
     }

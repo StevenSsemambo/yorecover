@@ -1,13 +1,13 @@
 {
-  "name": "freerecover-web",
-  "version": "1.0.0",
+  "name": "yorecover-web",
+  "version": "1.1.0",
   "private": true,
-  "description": "FreeRecover - free file recovery for flash disks, as an installable web app (PWA).",
+  "description": "YoRecover - free file recovery for flash disks, as an installable web app (PWA).",
   "type": "module",
   "scripts": {
     "start": "node scripts/serve.mjs",
     "stamp": "node scripts/stamp.mjs",
-    "test": "node scripts/stamp.mjs --check && node --test test/engine.test.js test/zip.test.js",
+    "test": "node scripts/stamp.mjs --check && node --test test/engine.test.js test/zip.test.js test/formats.test.js",
     "e2e": "python3 test/e2e.py"
   },
   "engines": { "node": ">=18" },

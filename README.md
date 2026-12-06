@@ -1,4 +1,4 @@
-# FreeRecover
+# YoRecover
 
 Free, open-source file recovery for flash disks and memory cards, as an installable web app (PWA).
 Built so nobody has to pay just to get their own files back.
@@ -24,17 +24,24 @@ Built so nobody has to pay just to get their own files back.
 | Boot sector destroyed | Recovered through the backup boot sector (FAT32, exFAT) |
 | FAT table wiped | Files stored in one piece; fragmented ones are flagged "Check that it opens" |
 | Quick-formatted (root folder wiped) | Files inside sub-folders with their names, under `_lost/` |
-| File system gone completely | Photos (JPG, PNG, GIF), PDFs, Word/Excel/PowerPoint and ZIP files found by content, with generated names |
+| File system gone completely | Found by content, with generated names: photos (JPG, PNG, GIF, BMP, WebP), videos and phone media (MP4, MOV, 3GP, M4A, HEIC), voice notes and audio (Opus/OGG, WAV), PDFs, Word/Excel/PowerPoint (new and old DOC/XLS/PPT), ZIP and 7-Zip archives, and SQLite databases (WhatsApp, contacts, SMS) |
 
 File systems: FAT12, FAT16, FAT32 and exFAT. Overwritten data cannot be recovered by any software.
+
+## Checking and proving what you recovered
+
+- **Integrity check.** Rows on screen are checked in the background. Formats that carry their own checksums are verified exactly (PNG chunks, every file inside a ZIP/DOCX/XLSX/PPTX, 7-Zip headers, Ogg pages). Pictures must also open and display, and JPEGs with blanked-out stretches are flagged. Each file shows *Checked: intact* or *Checked: damaged*; files that cannot be checked automatically say nothing rather than guess.
+- **Previews.** Thumbnails for pictures, and playback for common video and audio, all inside the browser.
+- **SHA-256 fingerprints.** Every saved file gets a fingerprint in `recovery_report.csv`, next to its original path, condition and integrity result. `recovery_summary.txt` describes the whole recovery. "Fingerprint disk copy" hashes the disk copy itself, so you can prove later that it was not altered.
+- **Stays responsive.** Content searches and fingerprinting run in a Web Worker, and fall back to the page if a browser has no module workers.
 
 ## Deploy: GitHub, then Netlify
 
 ```bash
-cd FreeRecover
+cd YoRecover
 git init
 git add .
-git commit -m "FreeRecover web app"
+git commit -m "YoRecover web app"
 git branch -M main
 git remote add origin https://github.com/<your-account>/<your-repo>.git
 git push -u origin main
@@ -50,8 +57,8 @@ The build command matters: it gives every release its own offline cache, so peop
 
 ```bash
 npm start            # http://localhost:8080 (applies the same headers as Netlify)
-npm test             # engine, ZIP writer and offline-cache checks (Node 18+, no dependencies)
-cd python && python3 -m unittest test_freerecover test_fatfs   # the Python reference engine
+npm test             # engine, new formats, integrity checks, ZIP writer and offline-cache checks (Node 18+, no dependencies)
+cd python && python3 -m unittest test_yorecover test_fatfs   # the Python reference engine
 pip install playwright && playwright install chromium && npm run e2e   # full browser test
 ```
 
@@ -65,9 +72,15 @@ public/            the app (this folder is what gets deployed)
   js/app.js        user interface
   js/sinks.js      save to folder, ZIP or single file
   js/zip.js        streaming ZIP writer (ZIP64 supported)
-  js/engine/       carving and FAT/exFAT reader, no dependencies, also runs in Node
+  js/worker.js     runs the heavy jobs off the main thread
+  js/engine/       no dependencies, also runs in Node:
+    carve.js         content search for 12 file families
+    fatfs.js         FAT12/16/32 and exFAT reader
+    validate.js      integrity checks (the CRCs the formats carry)
+    sha256.js        streaming SHA-256
+    tasks.js         the jobs the worker runs (also used directly in tests)
 scripts/           serve.mjs (dev server), stamp.mjs (deploy-time cache version)
-test/              engine and ZIP tests (Node) and the browser test (Playwright)
+test/              engine, formats and ZIP tests (Node) and the browser test (Playwright)
 testdata/          small disk images and expected hashes
 python/            the original command-line tool (also useful for making disk copies)
 ```
@@ -86,3 +99,11 @@ python/            the original command-line tool (also useful for making disk c
 ## Licenses
 
 Code: MIT (see `LICENSE`). Fonts: Atkinson Hyperlegible Next and Chakra Petch, both SIL Open Font License (licenses are in `public/fonts/`).
+
+## Roadmap
+
+1. NTFS reader and Recycle Bin recovery (laptops, external hard drives).
+2. A small native companion app that reads physical drives and makes the disk copy itself, with bad-sector retries and a map of unreadable areas.
+3. Recovery Advisor: look at the disk copy first and say honestly what is likely recoverable (blanked areas from TRIM, encryption signatures).
+4. Fragment-aware carving and an on-device AI fragment classifier, adopted only if public benchmarks show it helps.
+5. Public benchmark images and results against other recovery tools.

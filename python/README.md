@@ -1,6 +1,6 @@
-# FreeRecover: Python command-line tool
+# YoRecover: Python command-line tool
 
-This is the original command-line version and the reference implementation that the web app in `../public` was checked against. It is also handy for making a disk copy: `python freerecover.py image <source> flash.img`. On Windows, raw drives (`\\.\E:`) may need `--size <bytes>` because the size cannot always be detected; a dedicated imaging tool is the safer choice there.
+This is the original command-line version and the reference implementation that the web app in `../public` was checked against. It is also handy for making a disk copy: `python yorecover.py image <source> flash.img`. On Windows, raw drives (`\\.\E:`) may need `--size <bytes>` because the size cannot always be detected; a dedicated imaging tool is the safer choice there.
 
 Free, open-source file recovery for flash disks and memory cards.
 Built so nobody has to pay just to save their own files.
@@ -23,22 +23,22 @@ Python 3.8 or newer. No other packages.
 1. **Stop using the damaged disk.** Do not format it, do not copy anything onto it.
 2. **Make an image first** (a read-only copy of the disk). On Windows, open Command Prompt as Administrator and replace `E:` with your drive letter:
 
-       python freerecover.py image \\.\E: flash.img
+       python yorecover.py image \\.\E: flash.img
 
-   Linux/macOS: `sudo python3 freerecover.py image /dev/sdb flash.img`
+   Linux/macOS: `sudo python3 yorecover.py image /dev/sdb flash.img`
 
    Unreadable sectors are filled with zeros and counted, so a half-dying disk still gives you an image.
 3. **Look at what can be saved** (nothing is written):
 
-       python freerecover.py list flash.img --deleted
+       python yorecover.py list flash.img --deleted
 
 4. **Restore with original names**, saving to a different drive than the damaged one:
 
-       python freerecover.py restore flash.img -o D:\restored --deleted
+       python yorecover.py restore flash.img -o D:\restored --deleted
 
 5. **Then carve whatever is still missing:**
 
-       python freerecover.py recover flash.img -o D:\carved
+       python yorecover.py recover flash.img -o D:\carved
 
 ## What `restore` can handle
 
@@ -66,7 +66,7 @@ Finds JPG, PNG, GIF, PDF and ZIP-based files (DOCX, XLSX, PPTX, ODF, APK, JAR, Z
 
 ## Run the tests
 
-    python -m unittest -v test_freerecover test_fatfs
+    python -m unittest -v test_yorecover test_fatfs
 
 `test_fatfs` uses small disk images in `../testdata/` created with real formatting tools (`make_fixtures.py` rebuilds them; needs mkfs.vfat, mtools, exfatprogs and root). Both suites need only Python.
 

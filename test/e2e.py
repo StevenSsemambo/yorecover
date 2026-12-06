@@ -175,7 +175,7 @@ def main():
         # ---- 1. empty state, loading a FAT32 disk ------------------------------------------------------
         print("FAT32 disk opens with names, folders and deleted files")
         ctx, page, msgs = new_page(NO_PICKERS)
-        check(page.title() == "FreeRecover", "page title")
+        check(page.title() == "YoRecover", "page title")
         shot(page, "01-empty-desktop")
         load(page, fat32)
         shot(page, "02-fat32-loaded-desktop")
@@ -246,7 +246,7 @@ def main():
         page.wait_for_selector("#sv-done:not([hidden])", timeout=30000)
         zips = page.evaluate(READ_OPFS, "zipout")
         zb = page.evaluate("""async () => { const r = await navigator.storage.getDirectory(); const d = await r.getDirectoryHandle('zipout');
-            const f = await (await d.getFileHandle('FreeRecover-files.zip')).getFile(); return Array.from(new Uint8Array(await f.arrayBuffer())); }""")
+            const f = await (await d.getFileHandle('YoRecover-files.zip')).getFile(); return Array.from(new Uint8Array(await f.arrayBuffer())); }""")
         zp2 = os.path.join(TMP, "streamed.zip")
         open(zp2, "wb").write(bytes(zb))
         z2 = zipfile.ZipFile(zp2)

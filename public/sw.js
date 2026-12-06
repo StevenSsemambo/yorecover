@@ -1,8 +1,8 @@
-// FreeRecover service worker: makes the app work with no internet after the first visit.
+// YoRecover service worker: makes the app work with no internet after the first visit.
 // VERSION is replaced at deploy time by scripts/stamp.mjs with a hash of all files, so
 // every release gets its own cache and old caches are removed.
 const VERSION = 'dev';
-const CACHE = 'freerecover-' + VERSION;
+const CACHE = 'yorecover-' + VERSION;
 
 const FILES = [
   './',
@@ -12,11 +12,15 @@ const FILES = [
   'js/app.js',
   'js/sinks.js',
   'js/zip.js',
+  'js/worker.js',
   'js/engine/index.js',
   'js/engine/util.js',
   'js/engine/source.js',
   'js/engine/carve.js',
   'js/engine/fatfs.js',
+  'js/engine/sha256.js',
+  'js/engine/validate.js',
+  'js/engine/tasks.js',
   'icons/icon.svg',
   'icons/icon-192.png',
   'icons/icon-512.png',
@@ -42,7 +46,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('freerecover-') && k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => /^(free|yo)recover-/.test(k) && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });

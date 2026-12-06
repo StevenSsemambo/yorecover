@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>FreeRecover</title>
+  <title>YoRecover</title>
   <meta name="description" content="Free file recovery for flash disks and memory cards. Works offline. Nothing is uploaded.">
   <meta name="theme-color" content="#0e3b2e">
   <link rel="manifest" href="manifest.webmanifest">
@@ -19,7 +19,7 @@
 
   <div class="board">
     <header class="wrap top">
-      <a class="brand" href="./" aria-label="FreeRecover home">
+      <a class="brand" href="./" aria-label="YoRecover home">
         <svg class="brand-mark" viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
           <rect x="9" y="12" width="14" height="18" rx="3" fill="#f4f6f1"/>
           <rect x="11" y="2" width="10" height="10" fill="#d9a520"/>
@@ -27,7 +27,7 @@
           <rect x="17" y="4" width="2" height="4" fill="#0e3b2e"/>
           <circle cx="16" cy="21" r="4" fill="none" stroke="#0e3b2e" stroke-width="2"/>
         </svg>
-        <span>FreeRecover</span>
+        <span>YoRecover</span>
       </a>
       <div class="top-actions">
         <span id="offline-chip" class="chip" hidden>Works offline</span>
@@ -119,6 +119,7 @@
             <button class="tab" type="button" data-f="all" aria-pressed="true">All <span class="n">0</span></button>
             <button class="tab" type="button" data-f="photos" aria-pressed="false">Photos <span class="n">0</span></button>
             <button class="tab" type="button" data-f="docs" aria-pressed="false">Documents <span class="n">0</span></button>
+            <button class="tab" type="button" data-f="media" aria-pressed="false">Video &amp; audio <span class="n">0</span></button>
             <button class="tab" type="button" data-f="other" aria-pressed="false">Other <span class="n">0</span></button>
             <button class="tab" type="button" data-f="deleted" aria-pressed="false">Deleted <span class="n">0</span></button>
           </div>
@@ -133,8 +134,10 @@
           <div class="more-actions">
             <button class="btn btn-line" id="btn-carve" type="button">Search by content</button>
             <button class="btn btn-line" id="btn-deep" type="button">Look for lost folders</button>
+            <button class="btn btn-line" id="btn-hash" type="button">Fingerprint disk copy</button>
           </div>
-          <p class="more-note">Searching by content finds photos and documents even when the folder list is gone. The original names are lost.</p>
+          <p class="more-note">Searching by content finds photos, videos, voice notes, documents, databases and archives even when the folder list is gone. The original names are lost. The fingerprint (SHA-256) proves later that the disk copy was not changed.</p>
+          <p class="more-note hash-out" id="hash-out"></p>
         </div>
 
         <div class="tablewrap">
@@ -143,6 +146,7 @@
             <thead>
               <tr>
                 <th class="col-sel"><input type="checkbox" id="select-all" aria-label="Select all shown files"></th>
+                <th class="col-thumb" scope="col"><span class="vh">Preview</span></th>
                 <th class="col-name" scope="col">Name</th>
                 <th class="col-size" scope="col">Size</th>
                 <th class="col-mod" scope="col">Modified</th>
@@ -172,7 +176,7 @@
   </main>
 
   <footer class="wrap foot">
-    <p>FreeRecover is free and open source. It reads the disk copy and never changes it. Files that were overwritten cannot be recovered by any software.</p>
+    <p>YoRecover is free and open source. It reads the disk copy and never changes it. Files that were overwritten cannot be recovered by any software.</p>
   </footer>
 
   <div class="update" id="update" hidden>
@@ -201,6 +205,6 @@
     </div>
   </dialog>
 
-  <noscript><p class="wrap">FreeRecover needs JavaScript to run.</p></noscript>
+  <noscript><p class="wrap">YoRecover needs JavaScript to run.</p></noscript>
 </body>
 </html>

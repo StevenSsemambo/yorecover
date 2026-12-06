@@ -1,4 +1,4 @@
-// FreeRecover app: opens a disk copy, lists what can be recovered, saves it.
+// YoRecover app: opens a disk copy, lists what can be recovered, saves it.
 // File names come from an untrusted disk, so everything is inserted as plain text
 // (textContent / createElement), never as HTML.
 
@@ -17,8 +17,14 @@ const el = (tag, cls, text) => {
 const MB = 1024 * 1024;
 const PAGE = 300;
 
-const PHOTO = new Set(['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'heic', 'tif', 'tiff']);
-const DOCS = new Set(['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'odf', 'txt', 'rtf', 'csv', 'md']);
+const APP_VERSION = '1.1.0';
+const PHOTO = new Set(['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'heic', 'avif', 'tif', 'tiff']);
+const MEDIA = new Set(['mp4', 'm4v', 'mov', '3gp', '3g2', 'm4a', 'ogg', 'opus', 'wav', 'avi', 'mp3', 'amr', 'mkv', 'webm', 'flac']);
+const THUMB_EXT = new Set(['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp']);
+const CHECK_EXT = new Set([...THUMB_EXT, 'zip', 'docx', 'xlsx', 'pptx', 'odf', 'apk', 'jar', 'ogg', 'opus', '7z']);
+const MEDIA_MIME = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', '3gp': 'video/3gpp', m4a: 'audio/mp4', ogg: 'audio/ogg', opus: 'audio/ogg', wav: 'audio/wav' };
+const AUDIO = new Set(['m4a', 'ogg', 'opus', 'wav']);
+const DOCS = new Set(['pdf', 'doc', 'docx', 'msg', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'odf', 'txt', 'rtf', 'csv', 'md']);
 const TEXTY = new Set(['txt', 'csv', 'md', 'log', 'json', 'xml', 'html', 'htm', 'ini', 'tsv', 'srt']);
 const IMG_MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp' };
 
@@ -36,6 +42,7 @@ const PHASE = {
   folders: 'Looking for lost folders',
   scan: 'Scanning the disk for photos and documents',
   check: 'Checking what was found',
+  hash: 'Fingerprinting the disk copy',
 };
 
 const state = {
@@ -43,6 +50,7 @@ const state = {
   items: [], keys: new Set(), startOffsets: new Set(), carveCounts: {}, dupes: 0,
   selected: new Set(), filter: 'all', q: '', shown: PAGE, filtered: [],
   busy: false, ctrl: null, job: null, carved: false, deep: false, saving: false, scanFrac: 0,
+  gen: 0, imageHash: null,
 };
 
 // -- helpers ---------------------------------------------------------------------------
@@ -52,7 +60,7 @@ const extOf = (name) => {
   const e = i > 0 ? name.slice(i + 1).toLowerCase() : '';
   return e.length <= 8 ? e : '';
 };
-const catOf = (ext) => (PHOTO.has(ext) ? 'photos' : DOCS.has(ext) ? 'docs' : 'other');
+const catOf = (ext) => (PHOTO.has(ext) ? 'photos' : MEDIA.has(ext) ? 'media' : DOCS.has(ext) ? 'docs' : 'other');
 const fmtDate = (d) => (d ? d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '');
 
 function friendly(e) {
@@ -123,6 +131,7 @@ new ResizeObserver(scheduleMap).observe(canvas);
 
 function addItem(it) {
   it.id = state.items.length;
+  it.gen = state.gen;
   it.cat = catOf(it.ext);
   state.items.push(it);
   scheduleRender();
@@ -170,7 +179,7 @@ function scheduleRender() {
 
 function visible(it) {
   switch (state.filter) {
-    case 'photos': case 'docs': case 'other': if (it.cat !== state.filter) return false; break;
+    case 'photos': case 'docs': case 'media': case 'other': if (it.cat !== state.filter) return false; break;
     case 'deleted': if (!it.deleted) return false; break;
     default: break;
   }
@@ -193,6 +202,7 @@ function rowFor(it) {
   cb.setAttribute('aria-label', 'Select ' + it.name);
   sel.append(cb);
 
+  const thumb = el('td', 'col-thumb');
   const name = el('td', 'col-name');
   const btn = el('button', 'namebtn', it.name);
   btn.type = 'button';
@@ -206,14 +216,91 @@ function rowFor(it) {
   const mod = el('td', 'col-mod', fmtDate(it.mtime));
   const cond = el('td', 'col-cond');
   cond.append(el('span', `cond cond-${COND_CLASS[it.cond]}`, COND_LABEL[it.cond]));
+  cond.append(el('span', 'hl'));
 
-  tr.append(sel, name, size, mod, cond);
+  tr.append(sel, thumb, name, size, mod, cond);
+  fillChecked(tr, it);
+  if (it.cond !== 'lost' && CHECK_EXT.has(it.ext) && it.checked !== 'done') checkObserver.observe(tr);
   return tr;
+}
+
+// -- integrity checks and thumbnails, done lazily for the rows on screen ---------------------------
+
+const healthText = (h) => (h && h.status === 'ok' ? 'Checked: intact' : h && h.status === 'bad' ? 'Checked: damaged' : '');
+
+function fillChecked(tr, it) {
+  const t = tr.querySelector('.col-thumb');
+  if (t && it.thumb && !t.firstChild) {
+    const img = el('img');
+    img.alt = '';
+    img.src = it.thumb;
+    t.append(img);
+  }
+  const hl = tr.querySelector('.hl');
+  if (hl) {
+    const txt = healthText(it.health);
+    hl.textContent = txt;
+    hl.className = 'hl' + (it.health && it.health.status === 'bad' ? ' hl-bad' : txt ? ' hl-ok' : '');
+    hl.title = it.health ? it.health.reason || '' : '';
+  }
+}
+
+const checkQueue = [];
+let checking = false;
+const checkObserver = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    if (!e.isIntersecting) continue;
+    checkObserver.unobserve(e.target);
+    const it = state.items[Number(e.target.dataset.id)];
+    if (it && !it.checked) { it.checked = 'queued'; checkQueue.push(it); }
+  }
+  pumpChecks();
+}, { rootMargin: '300px' });
+
+async function checkItem(it) {
+  it.checked = 'done';
+  if (it.cond === 'lost' || it.size > E.VERIFY_MAX_BYTES) return;
+  let bytes;
+  try { bytes = await readItem(it, it.size); } catch { return; }
+  let res = await E.verifyBytes(it.ext, bytes);
+  if (THUMB_EXT.has(it.ext)) {
+    try {
+      const bmp = await createImageBitmap(new Blob([bytes], { type: IMG_MIME[it.ext] }));
+      const S = 96, c = document.createElement('canvas');
+      c.width = c.height = S;
+      const g = c.getContext('2d'), r = Math.max(S / bmp.width, S / bmp.height);
+      g.drawImage(bmp, (S - bmp.width * r) / 2, (S - bmp.height * r) / 2, bmp.width * r, bmp.height * r);
+      bmp.close();
+      it.thumb = c.toDataURL('image/jpeg', 0.7);
+      if (res.status === 'unknown') res = { status: 'ok', reason: 'the picture opens and displays' };
+    } catch {
+      res = { status: 'bad', reason: 'the picture cannot be opened' };
+    }
+  }
+  it.health = res;
+}
+
+async function pumpChecks() {
+  if (checking) return;
+  checking = true;
+  try {
+    while (checkQueue.length && !state.busy && !state.saving) {
+      const it = checkQueue.shift();
+      if (it.gen !== state.gen) continue;
+      await checkItem(it);
+      if (it.gen !== state.gen) continue;
+      const tr = $('#rows').querySelector(`tr[data-id="${it.id}"]`);
+      if (tr) fillChecked(tr, it);
+      await E.yieldUI();
+    }
+  } finally {
+    checking = false;
+  }
 }
 
 function render() {
   renderTimer = 0;
-  const counts = { all: 0, photos: 0, docs: 0, other: 0, deleted: 0 };
+  const counts = { all: 0, photos: 0, docs: 0, media: 0, other: 0, deleted: 0 };
   for (const it of state.items) { counts.all++; counts[it.cat]++; if (it.deleted) counts.deleted++; }
   for (const b of document.querySelectorAll('#tabs .tab')) {
     b.querySelector('.n').textContent = counts[b.dataset.f];
@@ -302,6 +389,7 @@ function setBusy(on) {
   $('#busy').hidden = !on;
   $('#btn-carve').disabled = on || state.carved;
   $('#btn-deep').disabled = on || state.deep || !state.volumes.some((v) => v.kind !== 'exFAT');
+  $('#btn-hash').disabled = on || !state.file;
   $('#again').hidden = on || !state.file;
   if (!on) $('#prog').value = 0;
   updateSelectionUI();
@@ -341,6 +429,7 @@ function afterJob() {
   updateSummary();
   render();
   scheduleMap();
+  pumpChecks();
   if (!$('#status').textContent) {
     setStatus(state.items.length ? `Found ${state.items.length} ${state.items.length === 1 ? 'file' : 'files'}. Choose what to save below.` : 'No files were found in this disk copy.');
   }
@@ -386,17 +475,75 @@ async function jobDeep(signal) {
   }
 }
 
+/** Run a heavy engine task in a Web Worker so the page stays responsive; if workers are
+ *  unavailable, run the very same code on the page instead. */
+function runOffThread(task, { onProgress: prog, onFound } = {}, signal) {
+  const payload = { file: state.file, opts: {} };
+  const handle = (ev) => {
+    if (ev.kind === 'progress') { if (prog) prog(ev); } else if (ev.kind === 'found' && onFound) ev.items.forEach(onFound);
+  };
+  const inline = () => E.runTask(task, payload, handle, signal);
+  if (typeof Worker === 'undefined') return inline();
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) { reject(Object.assign(new Error('Cancelled'), { name: 'AbortError' })); return; }
+    let w, started = false, settled = false;
+    const onAbort = () => { try { w.postMessage({ type: 'abort' }); } catch { /* worker already gone */ } };
+    const done = (fn, v) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      try { w.terminate(); } catch { /* already gone */ }
+      fn(v);
+    };
+    try {
+      w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+    } catch {
+      inline().then(resolve, reject);
+      return;
+    }
+    w.onmessage = (e) => {
+      started = true;
+      const m = e.data;
+      if (m.type === 'event') handle(m.ev);
+      else if (m.type === 'done') done(resolve, m.result);
+      else if (m.type === 'error') done(reject, Object.assign(new Error(m.message), { name: m.name }));
+    };
+    w.onerror = () => {
+      if (started) { done(reject, new Error('The background worker stopped unexpectedly.')); return; }
+      if (settled) return;
+      settled = true;                                    // the worker could not start: use the page
+      signal.removeEventListener('abort', onAbort);
+      try { w.terminate(); } catch { /* already gone */ }
+      inline().then(resolve, reject);
+    };
+    signal.addEventListener('abort', onAbort);
+    w.postMessage({ type: 'run', task, payload });
+  });
+}
+
 async function jobCarve(signal) {
   state.carved = true;
-  await E.findFiles(state.src, { signal, onProgress, onFound: addCarvedItem });
+  await runOffThread('carve', { onProgress, onFound: addCarvedItem }, signal);
+}
+
+async function jobHash(signal) {
+  setStatus('');
+  $('#hash-out').textContent = '';
+  const r = await runOffThread('hash', { onProgress }, signal);
+  state.imageHash = r.sha256;
+  $('#hash-out').textContent = `SHA-256 of ${state.file.name}: ${r.sha256}`;
+  setStatus('Fingerprint ready. It is also written into the recovery report when you save files.');
 }
 
 function resetState() {
   Object.assign(state, {
     file: null, src: null, volumes: [], items: [], filtered: [], selected: new Set(), keys: new Set(),
     startOffsets: new Set(), carveCounts: {}, dupes: 0, filter: 'all', q: '', shown: PAGE,
-    carved: false, deep: false, scanFrac: 0,
+    carved: false, deep: false, scanFrac: 0, imageHash: null,
   });
+  state.gen++;
+  checkQueue.length = 0;
+  $('#hash-out').textContent = '';
   $('#q').value = '';
   setStatus('');
   $('#summary').textContent = '';
@@ -434,6 +581,7 @@ $('#file').addEventListener('change', (e) => {
 $('#cancel').addEventListener('click', () => state.ctrl && state.ctrl.abort());
 $('#btn-carve').addEventListener('click', () => { if (state.src && !state.busy) runJob((s) => jobCarve(s)); });
 $('#btn-deep').addEventListener('click', () => { if (state.src && !state.busy) runJob((s) => jobDeep(s)); });
+$('#btn-hash').addEventListener('click', () => { if (state.src && !state.busy) runJob((s) => jobHash(s)); });
 $('#how-link').addEventListener('click', () => { $('#how-details').open = true; });
 
 const drive = $('#drive');
@@ -497,6 +645,7 @@ async function openPreview(it) {
   fact('Original folder', it.kind === 'fs' ? (it.dir || 'Top level of the disk') : '');
   fact('Found', it.kind === 'fs' ? 'In the disk’s folder list' : 'By content, ' + E.formatBytes(it.offset) + ' into the disk');
   fact('Modified', fmtDate(it.mtime));
+  fact('Integrity check', healthText(it.health) ? `${healthText(it.health).replace('Checked: ', '')}${it.health.reason ? ' (' + it.health.reason + ')' : ''}` : '');
   if (!pv.open) pv.showModal();
 
   const body = $('#pv-body');
@@ -513,6 +662,16 @@ async function openPreview(it) {
       img.onerror = () => show(el('p', 'pv-msg', 'This picture cannot be shown. It may be damaged.'));
       img.src = pvUrl;
       show(img);
+    } else if (MEDIA_MIME[it.ext] && it.size <= 100 * MB) {
+      const data = await readItem(it, it.size);
+      if (token !== pvToken) return;
+      pvUrl = URL.createObjectURL(new Blob([data], { type: MEDIA_MIME[it.ext] }));
+      const m = el(AUDIO.has(it.ext) ? 'audio' : 'video');
+      m.controls = true;
+      m.preload = 'metadata';
+      m.onerror = () => show(el('p', 'pv-msg', 'This cannot be played here. It may be damaged, or use a format this browser does not play. Save it to try another player.'));
+      m.src = pvUrl;
+      show(m);
     } else if (TEXTY.has(it.ext)) {
       const data = await readItem(it, 20000);
       const pre = el('pre', 'pv-text', new TextDecoder('utf-8').decode(data));
@@ -545,20 +704,56 @@ async function makeSink(method, items, total) {
     const root = await window.showDirectoryPicker({ mode: 'readwrite' });
     return new FolderSink(root);
   }
-  if (method === 'zip') return new ZipSink(await openZipTarget('FreeRecover-files.zip', total));
+  if (method === 'zip') return new ZipSink(await openZipTarget('YoRecover-files.zip', total));
   return new SingleSink(await openSingleTarget(items[0].name, items[0].size));
 }
 
+function integrityWord(it) {
+  const h = it.health;
+  return h && h.status === 'ok' ? 'intact' : h && h.status === 'bad' ? 'damaged' : 'not checked';
+}
+
 function makeCsv(rows) {
-  const lines = [['saved_as', 'original_path', 'size_bytes', 'condition', 'found_by', 'modified', 'note'].join(',')];
+  const lines = [['saved_as', 'original_path', 'size_bytes', 'sha256', 'condition', 'integrity_check', 'integrity_note', 'found_by', 'modified', 'note'].join(',')];
   for (const r of rows) {
     const it = r.it;
     lines.push([
-      r.savedAs || '', it.kind === 'fs' ? it.ent.path : '', it.size, COND_LABEL[it.cond],
+      r.savedAs || '', it.kind === 'fs' ? it.ent.path : '', it.size, r.sha256 || '', COND_LABEL[it.cond],
+      integrityWord(it), it.health ? it.health.reason || '' : '',
       it.kind === 'fs' ? 'file system' : 'content', it.mtime ? it.mtime.toISOString() : '', r.error ? 'NOT SAVED: ' + r.error : '',
     ].map(csvEscape).join(','));
   }
   return lines.join('\r\n') + '\r\n';
+}
+
+function makeSummary(rows, total) {
+  const ok = rows.filter((r) => r.savedAs);
+  const failed = rows.filter((r) => r.error);
+  const damaged = ok.filter((r) => r.it.health && r.it.health.status === 'bad');
+  const checked = ok.filter((r) => r.it.health && r.it.health.status === 'ok');
+  const L = [
+    `YoRecover ${APP_VERSION} recovery report`,
+    `Created: ${new Date().toISOString()}`,
+    '',
+    `Disk copy: ${state.file ? state.file.name : ''}`,
+    `Disk copy size: ${state.file ? state.file.size + ' bytes' : ''}`,
+    `Disk copy SHA-256: ${state.imageHash || 'not computed (use "Fingerprint disk copy" before saving to include it)'}`,
+    '',
+    `Files chosen: ${total}`,
+    `Files saved: ${ok.length}`,
+    `Not saved: ${failed.length}`,
+    `Integrity: ${checked.length} checked and intact, ${damaged.length} checked and damaged, ${ok.length - checked.length - damaged.length} could not be checked automatically`,
+    '',
+    'recovery_report.csv lists every file with its SHA-256 fingerprint, where it came from,',
+    'and the result of its integrity check. A fingerprint lets you prove later that a file',
+    'is exactly what was recovered. The disk copy was only read and never changed.',
+    '',
+  ];
+  return L.join('\r\n');
+}
+
+async function* hashed(iter, hasher) {
+  for await (const c of iter) { hasher.update(c); yield c; }
 }
 
 async function* guarded(iter, signal, onBytes) {
@@ -621,11 +816,12 @@ async function runSave(items, method) {
       const it = items[i];
       $('#sv-line').textContent = `File ${i + 1} of ${items.length}: ${it.name}`;
       try {
-        const savedAs = await sink.save(partsFor(it), it.size, it.mtime, guarded(chunksFor(it), ctrl.signal, (n) => {
+        const hasher = new E.Sha256();
+        const savedAs = await sink.save(partsFor(it), it.size, it.mtime, hashed(guarded(chunksFor(it), ctrl.signal, (n) => {
           bytes += n;
           $('#sv-prog').value = total ? Math.min(100, (bytes / total) * 100) : 100;
-        }));
-        rows.push({ it, savedAs });
+        }), hasher));
+        rows.push({ it, savedAs, sha256: hasher.hex() });
         saved++;
         streak = 0;
       } catch (e) {
@@ -636,7 +832,7 @@ async function runSave(items, method) {
       }
     }
     $('#sv-line').textContent = 'Finishing';
-    await sink.finish(makeCsv(rows));
+    await sink.finish(makeCsv(rows), makeSummary(rows, items.length));
   } catch (e) {
     console.error(e);
     fatal = fatal || ('Saving could not be completed: ' + ((e && e.message) || 'unknown error'));
@@ -666,7 +862,14 @@ async function runSave(items, method) {
     for (const r of failed.slice(0, 50)) ul.append(el('li', null, `${r.it.name}: ${r.error}`));
     out.append(ul);
   }
-  out.append(el('p', null, 'recovery_report.csv lists every file.'));
+  const bad = rows.filter((r) => r.savedAs && r.it.health && r.it.health.status === 'bad');
+  if (bad.length) {
+    out.append(el('p', null, `${bad.length} saved ${bad.length === 1 ? 'file failed its' : 'files failed their'} integrity check and may not open fully:`));
+    const ul = el('ul');
+    for (const r of bad.slice(0, 50)) ul.append(el('li', null, `${r.it.name}: ${r.it.health.reason}`));
+    out.append(ul);
+  }
+  out.append(el('p', null, 'recovery_report.csv lists every file with a SHA-256 fingerprint, and recovery_summary.txt describes this recovery.'));
   $('#sv-cancel').hidden = true;
   $('#sv-done').hidden = false;
   $('#sv-done').focus();

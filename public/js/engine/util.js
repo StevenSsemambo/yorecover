@@ -9,6 +9,8 @@ export const u64 = (b, o) => u32(b, o) + u32(b, o + 4) * 4294967296;
 export const u16be = (b, o) => (b[o] << 8) | b[o + 1];
 export const u32be = (b, o) => ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
 
+export const u64be = (b, o) => u32be(b, o) * 4294967296 + u32be(b, o + 4);
+
 export const ascii = (s) => Uint8Array.from(s, (c) => c.charCodeAt(0));
 
 /** Does `pat` appear in `b` at offset `o`? Out-of-range reads simply fail to match. */
@@ -76,4 +78,21 @@ export function formatBytes(n) {
   let v = n / 1024, i = 0;
   while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
   return v.toFixed(v >= 100 ? 0 : 1) + ' ' + u[i];
+}
+
+// -- CRC-32 (zip, png, 7z): incremental, pass the previous result as `crc` ------------------
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+export function crc32(bytes, crc = 0) {
+  let c = (~crc) >>> 0;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+  return (~c) >>> 0;
 }

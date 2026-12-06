@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-FreeRecover - free, open-source file recovery for flash disks and memory cards.
+YoRecover - free, open-source file recovery for flash disks and memory cards.
 
 Phase 1: signature-based "file carving".
 
@@ -18,13 +18,13 @@ SAFETY RULES BUILT IN
     then recover from the image file.
 
 Usage:
-  python freerecover.py image   /dev/sdb  flash.img        (or \\\\.\\E: on Windows, as Administrator)
-  python freerecover.py recover flash.img -o recovered
-  python freerecover.py recover flash.img --scan-only
+  python yorecover.py image   /dev/sdb  flash.img        (or \\\\.\\E: on Windows, as Administrator)
+  python yorecover.py recover flash.img -o recovered
+  python yorecover.py recover flash.img --scan-only
 
 Phase 2 (keeps original names, folders and dates; FAT12/16/32 and exFAT):
-  python freerecover.py list    flash.img --deleted
-  python freerecover.py restore flash.img -o restored --deleted
+  python yorecover.py list    flash.img --deleted
+  python yorecover.py restore flash.img -o restored --deleted
 """
 
 import argparse
@@ -672,8 +672,8 @@ def cmd_fs(a):
 
 def main(argv=None):
     p = argparse.ArgumentParser(
-        prog="freerecover",
-        description="FreeRecover %s - free file recovery for flash disks (read-only)." % __version__)
+        prog="yorecover",
+        description="YoRecover %s - free file recovery for flash disks (read-only)." % __version__)
     sub = p.add_subparsers(dest="cmd", required=True)
 
     rp = sub.add_parser("recover", help="carve files out of a disk image or raw device")

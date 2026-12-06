@@ -2,7 +2,7 @@
 """
 fatfs.py - read FAT12 / FAT16 / FAT32 / exFAT file systems from damaged disks.
 
-This is Phase 2 of FreeRecover. Where Phase 1 (carving) recovers file CONTENTS
+This is Phase 2 of YoRecover. Where Phase 1 (carving) recovers file CONTENTS
 but loses names, this module reads the file system's own directory structures
 and brings back:
 

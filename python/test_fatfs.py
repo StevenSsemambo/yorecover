@@ -15,7 +15,7 @@ import tempfile
 import unittest
 
 import fatfs
-import freerecover as fr
+import yorecover as fr
 from fixture_manifest import FIXTURES, deleted_files, fragmented, live_files
 
 HERE = os.path.dirname(os.path.abspath(__file__))

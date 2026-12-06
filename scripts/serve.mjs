@@ -51,5 +51,5 @@ export function createServer() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  createServer().listen(PORT, () => console.log(`FreeRecover running at http://localhost:${PORT}/`));
+  createServer().listen(PORT, () => console.log(`YoRecover running at http://localhost:${PORT}/`));
 }

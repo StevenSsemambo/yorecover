@@ -1,6 +1,6 @@
 {
-  "name": "FreeRecover",
-  "short_name": "FreeRecover",
+  "name": "YoRecover",
+  "short_name": "YoRecover",
   "description": "Free file recovery for flash disks and memory cards. Works offline. Nothing is uploaded.",
   "id": "./",
   "start_url": "./",

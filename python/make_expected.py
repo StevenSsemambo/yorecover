@@ -2,8 +2,8 @@
 """Writes testdata/expected.json (hashes of every fixture file) and testdata/carve.img.gz
 (a small image for the carving tests). The JavaScript port is tested against these."""
 import gzip, hashlib, json, os, random, sys
-import freerecover as fr
-import test_freerecover as t
+import yorecover as fr
+import test_yorecover as t
 from fixture_manifest import FIXTURES, deleted_files, fragmented, live_files
 
 HERE = os.path.dirname(os.path.abspath(__file__))

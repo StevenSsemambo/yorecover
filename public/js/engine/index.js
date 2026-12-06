@@ -1,6 +1,9 @@
-// FreeRecover engine: one import for everything.
+// YoRecover engine: one import for everything.
 export * from './util.js';
 export * from './source.js';
+export { Sha256, sha256Hex } from './sha256.js';
+export { verifyBytes, verifyChunks, VERIFY_MAX_BYTES } from './validate.js';
+export { runTask } from './tasks.js';
 export { FILE_TYPES, selectTypes, scanHeaders, findFiles, carvedChunks, findForward } from './carve.js';
 export {
   FsError, FatVolume, ExFatVolume, parseBoot, parseFatDir, parseExfatDir, lfnChecksum,
