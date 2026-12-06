@@ -34,12 +34,15 @@ const COND_LABEL = {
   deleted: 'Deleted',
   deletedcheck: 'Deleted, may be damaged',
   lost: 'Cannot be recovered',
+  unsupported: 'Compressed or encrypted: not supported yet',
 };
-const COND_CLASS = { good: 'good', check: 'check', deleted: 'deleted', deletedcheck: 'deleted', lost: 'lost' };
+const COND_CLASS = { good: 'good', check: 'check', deleted: 'deleted', deletedcheck: 'deleted', lost: 'lost', unsupported: 'lost' };
+const isLost = (it) => it.cond === 'lost' || it.cond === 'unsupported';
 
 const PHASE = {
   volumes: 'Searching the disk for a file system',
   folders: 'Looking for lost folders',
+  ntfs: 'Reading the NTFS file table',
   scan: 'Scanning the disk for photos and documents',
   check: 'Checking what was found',
   hash: 'Fingerprinting the disk copy',
@@ -148,6 +151,7 @@ function addFsItem(vol, vIdx, ent) {
 
   let cond = 'good';
   if (status === 'bad-size' || status === 'bad-range') cond = 'lost';
+  else if (status === 'unsupported') cond = 'unsupported';
   else if (ent.deleted) cond = status === 'deleted' ? 'deleted' : 'deletedcheck';
   else if (status !== 'ok') cond = 'check';
 
@@ -198,7 +202,7 @@ function rowFor(it) {
   const cb = el('input');
   cb.type = 'checkbox';
   cb.checked = state.selected.has(it.id);
-  cb.disabled = it.cond === 'lost';
+  cb.disabled = isLost(it);
   cb.setAttribute('aria-label', 'Select ' + it.name);
   sel.append(cb);
 
@@ -210,6 +214,7 @@ function rowFor(it) {
   name.append(btn);
   if (it.dir) name.append(el('span', 'dir', it.dir));
   if (it.kind === 'carved') name.append(el('span', 'where', 'Found by content, ' + E.formatBytes(it.offset) + ' into the disk'));
+  else if (it.ent && it.ent.recycle) name.append(el('span', 'where', it.deleted ? 'Recycle Bin was emptied; original name restored' : 'In the Recycle Bin; original name restored'));
   name.append(el('span', `cond cond-inline cond-${COND_CLASS[it.cond]}`, COND_LABEL[it.cond]));
 
   const size = el('td', 'col-size', E.formatBytes(it.size));
@@ -220,7 +225,7 @@ function rowFor(it) {
 
   tr.append(sel, thumb, name, size, mod, cond);
   fillChecked(tr, it);
-  if (it.cond !== 'lost' && CHECK_EXT.has(it.ext) && it.checked !== 'done') checkObserver.observe(tr);
+  if (!isLost(it) && CHECK_EXT.has(it.ext) && it.checked !== 'done') checkObserver.observe(tr);
   return tr;
 }
 
@@ -259,7 +264,7 @@ const checkObserver = new IntersectionObserver((entries) => {
 
 async function checkItem(it) {
   it.checked = 'done';
-  if (it.cond === 'lost' || it.size > E.VERIFY_MAX_BYTES) return;
+  if (isLost(it) || it.size > E.VERIFY_MAX_BYTES) return;
   let bytes;
   try { bytes = await readItem(it, it.size); } catch { return; }
   let res = await E.verifyBytes(it.ext, bytes);
@@ -343,7 +348,7 @@ function updateSelectionUI() {
   $('#sel-text').textContent = n ? `${n} ${n === 1 ? 'file' : 'files'} selected, ${E.formatBytes(bytes)}` : 'No files selected';
   $('#save').disabled = !n || state.busy || state.saving;
 
-  const selectable = state.filtered.filter((i) => i.cond !== 'lost');
+  const selectable = state.filtered.filter((i) => !isLost(i));
   const chosen = selectable.filter((i) => state.selected.has(i.id)).length;
   const all = $('#select-all');
   all.checked = selectable.length > 0 && chosen === selectable.length;
@@ -363,7 +368,7 @@ $('#rows').addEventListener('click', (e) => {
 });
 $('#select-all').addEventListener('change', (e) => {
   for (const it of state.filtered) {
-    if (it.cond === 'lost') continue;
+    if (isLost(it)) continue;
     if (e.target.checked) state.selected.add(it.id); else state.selected.delete(it.id);
   }
   render();
@@ -388,7 +393,7 @@ function setBusy(on) {
   state.busy = on;
   $('#busy').hidden = !on;
   $('#btn-carve').disabled = on || state.carved;
-  $('#btn-deep').disabled = on || state.deep || !state.volumes.some((v) => v.kind !== 'exFAT');
+  $('#btn-deep').disabled = on || state.deep || !state.volumes.some((v) => v.kind.startsWith('FAT'));
   $('#btn-hash').disabled = on || !state.file;
   $('#again').hidden = on || !state.file;
   if (!on) $('#prog').value = 0;
@@ -466,7 +471,7 @@ async function jobDeep(signal) {
   let n = 0;
   for (let vi = 0; vi < state.volumes.length; vi++) {
     const vol = state.volumes[vi];
-    if (vol.kind === 'exFAT') continue;
+    if (!vol.kind.startsWith('FAT')) continue;
     for await (const ent of vol.walk({ includeDeleted: true, deep: true, onProgress, signal })) {
       if (ent.isDir) continue;
       addFsItem(vol, vi, ent);
@@ -635,7 +640,7 @@ async function openPreview(it) {
   clearPreviewUrl();
   $('#pv-title').textContent = it.name;
   $('#pv-body').replaceChildren(el('p', 'pv-msg', 'Loading preview'));
-  $('#pv-save').disabled = it.cond === 'lost';
+  $('#pv-save').disabled = isLost(it);
 
   const facts = $('#pv-facts');
   facts.replaceChildren();
@@ -645,14 +650,20 @@ async function openPreview(it) {
   fact('Original folder', it.kind === 'fs' ? (it.dir || 'Top level of the disk') : '');
   fact('Found', it.kind === 'fs' ? 'In the disk’s folder list' : 'By content, ' + E.formatBytes(it.offset) + ' into the disk');
   fact('Modified', fmtDate(it.mtime));
+  if (it.ent && it.ent.recycle) {
+    fact('Deleted from', it.ent.recycle.orig);
+    fact('Deleted on', it.ent.recycle.deletedAt ? fmtDate(it.ent.recycle.deletedAt) : '');
+  }
   fact('Integrity check', healthText(it.health) ? `${healthText(it.health).replace('Checked: ', '')}${it.health.reason ? ' (' + it.health.reason + ')' : ''}` : '');
   if (!pv.open) pv.showModal();
 
   const body = $('#pv-body');
   const show = (node) => { if (token === pvToken) body.replaceChildren(node); };
   try {
-    if (it.cond === 'lost') {
-      show(el('p', 'pv-msg', 'This file cannot be recovered. Its data is no longer on the disk copy.'));
+    if (isLost(it)) {
+      show(el('p', 'pv-msg', it.cond === 'unsupported'
+        ? 'This file is compressed or encrypted by Windows. Recovering it is not supported yet, so it cannot be saved correctly.'
+        : 'This file cannot be recovered. Its data is no longer on the disk copy.'));
     } else if (IMG_MIME[it.ext] && it.size <= 30 * MB) {
       const data = await readItem(it, it.size);
       if (token !== pvToken) return;
@@ -877,7 +888,7 @@ async function runSave(items, method) {
 }
 
 $('#save').addEventListener('click', () => {
-  const items = [...state.selected].map((id) => state.items[id]).filter((i) => i.cond !== 'lost');
+  const items = [...state.selected].map((id) => state.items[id]).filter((i) => !isLost(i));
   runSave(items, chosenMethod());
 });
 $('#sv-cancel').addEventListener('click', () => { if (state.saveCtrl) state.saveCtrl.abort(); });

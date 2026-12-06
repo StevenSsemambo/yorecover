@@ -7,9 +7,11 @@
 // Everything is read-only.
 
 import { u16, u32, u64, eq, ascii, MB, dosDatetime, yieldUI, checkAbort, concat, safeComponent } from './util.js';
+import { NtfsVolume, NtfsError, parseNtfsBoot } from './ntfs.js';
 
 export class FsError extends Error {}
 
+const FILE_MAGIC = ascii('FILE');
 const BACKUP_NOTE = 'boot sector was damaged - used the backup copy';
 
 // -- names --------------------------------------------------------------------
@@ -600,7 +602,17 @@ async function makeVolume(src, start, bpb, note = '') {
   return vol;
 }
 
+async function makeNtfs(src, start, nb, note = '') {
+  const vol = new NtfsVolume(src, start, nb, note);
+  if (start + nb.mftLcn * vol.clusterSize >= src.size) throw new NtfsError('volume does not fit in the image');
+  return vol;
+}
+
 async function volumeAt(src, start) {
+  const nb = parseNtfsBoot(await src.read(start, 512));
+  if (nb) {
+    try { return await makeNtfs(src, start, nb); } catch (e) { if (e instanceof NtfsError) return null; throw e; }
+  }
   let note = '';
   let bpb = parseBoot(await src.read(start, 512));
   if (!bpb) {
@@ -658,7 +670,8 @@ async function partitionStarts(src) {
 
 async function quickVolumes(src) {
   let starts;
-  if (parseBoot(await src.read(0, 512))) starts = [0];
+  const first = await src.read(0, 512);
+  if (parseBoot(first) || parseNtfsBoot(first)) starts = [0];
   else starts = await partitionStarts(src);
   if (!starts.length) starts = [0];
   const vols = [];
@@ -686,7 +699,7 @@ async function scoreStart(src, s, bpb) {
 }
 
 async function scanVolumes(src, scanBytes, onProgress, signal) {
-  const cands = [];
+  const cands = [], ntfsCands = [];
   const end = Math.min(src.size, scanBytes);
   const CH = 8 * MB;
   for (let pos = 0; pos < end; pos += CH) {
@@ -696,6 +709,10 @@ async function scanVolumes(src, scanBytes, onProgress, signal) {
       if (data[i + 510] === 0x55 && data[i + 511] === 0xAA) {
         const bpb = parseBoot(data.subarray(i, i + 512));
         if (bpb) cands.push([pos + i, bpb]);
+        else {
+          const nb = parseNtfsBoot(data.subarray(i, i + 512));
+          if (nb) ntfsCands.push([pos + i, nb]);
+        }
       }
     }
     if (onProgress) onProgress({ phase: 'volumes', done: Math.min(pos + CH, end), total: end });
@@ -722,10 +739,29 @@ async function scanVolumes(src, scanBytes, onProgress, signal) {
     if (vols.has(start)) continue;
     try { vols.set(start, await makeVolume(src, start, bpb, note)); } catch (e) { if (!(e instanceof FsError)) throw e; }
   }
+  await addNtfsVolumes(src, ntfsCands, vols);
   return [...vols.values()];
 }
 
-/** Locate FAT/exFAT volumes. Tries the partition table / boot sector first; if that
+// An NTFS boot sector is also kept as a backup in the volume's last sector. A sector found
+// during the scan is a primary unless the file table is only reachable if it is a backup.
+async function addNtfsVolumes(src, cands, vols) {
+  const mftOk = async (start, nb) => eq(await src.read(start + nb.mftLcn * nb.bps * nb.spc, 4), 0, FILE_MAGIC);
+  const offs = new Set(cands.map((c) => c[0]));
+  for (const [off, nb] of cands) {
+    const back = nb.total * nb.bps;
+    if (offs.has(off - back)) continue;                    // this is the backup of a primary we also found
+    let start = off, note = '';
+    if (!(await mftOk(off, nb)) && off - back >= 0 && (await mftOk(off - back, nb))) {
+      start = off - back;
+      note = BACKUP_NOTE;
+    }
+    if (vols.has(start)) continue;
+    try { vols.set(start, await makeNtfs(src, start, nb, note)); } catch (e) { if (!(e instanceof NtfsError)) throw e; }
+  }
+}
+
+/** Locate FAT/exFAT/NTFS volumes. Tries the partition table / boot sector first; if that
  *  finds nothing (or forceScan), scans the first `scanMb` MB for boot sectors, which
  *  survives a wiped partition table. */
 export async function findVolumes(src, { scanMb = 512, forceScan = false, onProgress, signal } = {}) {
@@ -748,12 +784,19 @@ export function outputParts(ent) {
 
 /** Stream a file's bytes. Call `await vol.loadFat()` first. Returns the status via `info.status`. */
 export async function* fileChunks(vol, ent, info = {}, chunk = 4 * MB) {
-  const { runs, status } = vol.fileRuns(ent);
+  const { runs, status, inline } = vol.fileRuns(ent);
   info.status = status;
   info.runs = runs;
+  if (inline) { if (inline.length) yield inline; return; }      // small NTFS files live inside the file table
   for (const [off, len] of runs) {
     let o = off, left = len;
     while (left > 0) {
+      if (off === null) {                                        // a sparse hole reads as zeros
+        const z = Math.min(chunk, left);
+        yield new Uint8Array(z);
+        left -= z;
+        continue;
+      }
       const d = await vol.src.read(o, Math.min(chunk, left));
       if (!d.length) return;
       yield d;

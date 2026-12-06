@@ -20,13 +20,17 @@ Built so nobody has to pay just to get their own files back.
 |---|---|
 | Disk says "please format", folders still there | Everything, with original names, folders and dates |
 | Files were deleted | Deleted files, saved under `_deleted/` |
+| Windows NTFS disk (laptop, external hard drive) | Live and deleted files with names, folders and dates, read from the file table; fragmented files put back together; deleted files whose space was reused are flagged |
+| Deleted from the Recycle Bin, even after emptying it | Files come back under `Recycle Bin/` with their **original name and folder** (read from the bin's own index records, which usually survive), plus when they were deleted |
 | Partition table destroyed | Found by scanning for the volume |
-| Boot sector destroyed | Recovered through the backup boot sector (FAT32, exFAT) |
+| Boot sector destroyed | Recovered through the backup boot sector (FAT32, exFAT, NTFS) |
 | FAT table wiped | Files stored in one piece; fragmented ones are flagged "Check that it opens" |
 | Quick-formatted (root folder wiped) | Files inside sub-folders with their names, under `_lost/` |
 | File system gone completely | Found by content, with generated names: photos (JPG, PNG, GIF, BMP, WebP), videos and phone media (MP4, MOV, 3GP, M4A, HEIC), voice notes and audio (Opus/OGG, WAV), PDFs, Word/Excel/PowerPoint (new and old DOC/XLS/PPT), ZIP and 7-Zip archives, and SQLite databases (WhatsApp, contacts, SMS) |
 
-File systems: FAT12, FAT16, FAT32 and exFAT. Overwritten data cannot be recovered by any software.
+File systems: FAT12, FAT16, FAT32, exFAT and NTFS. Overwritten data cannot be recovered by any software.
+
+NTFS notes: files compressed or encrypted by Windows (EFS, BitLocker) are listed but marked "not supported yet", because saving their raw bytes would produce unusable files. Alternate data streams are ignored. If the main file table is damaged, its backup copy is used.
 
 ## Checking and proving what you recovered
 
@@ -75,14 +79,15 @@ public/            the app (this folder is what gets deployed)
   js/worker.js     runs the heavy jobs off the main thread
   js/engine/       no dependencies, also runs in Node:
     carve.js         content search for 12 file families
-    fatfs.js         FAT12/16/32 and exFAT reader
+    fatfs.js         FAT12/16/32 and exFAT reader, volume discovery
+    ntfs.js          NTFS reader: file table, deleted files, Recycle Bin
     validate.js      integrity checks (the CRCs the formats carry)
     sha256.js        streaming SHA-256
     tasks.js         the jobs the worker runs (also used directly in tests)
 scripts/           serve.mjs (dev server), stamp.mjs (deploy-time cache version)
 test/              engine, formats and ZIP tests (Node) and the browser test (Playwright)
 testdata/          small disk images and expected hashes
-python/            the original command-line tool (also useful for making disk copies)
+python/            the original command-line tool (also useful for making disk copies), and the fixture builders
 ```
 
 ## Known limits
@@ -102,7 +107,7 @@ Code: MIT (see `LICENSE`). Fonts: Atkinson Hyperlegible Next and Chakra Petch, b
 
 ## Roadmap
 
-1. NTFS reader and Recycle Bin recovery (laptops, external hard drives).
+1. ~~NTFS reader and Recycle Bin recovery~~ (done). Still to do for NTFS: compressed files (LZNT1), the USN journal, shadow copies.
 2. A small native companion app that reads physical drives and makes the disk copy itself, with bad-sector retries and a map of unreadable areas.
 3. Recovery Advisor: look at the disk copy first and say honestly what is likely recoverable (blanked areas from TRIM, encryption signatures).
 4. Fragment-aware carving and an on-device AI fragment classifier, adopted only if public benchmarks show it helps.

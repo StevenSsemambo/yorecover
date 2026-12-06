@@ -5,6 +5,7 @@ export { Sha256, sha256Hex } from './sha256.js';
 export { verifyBytes, verifyChunks, VERIFY_MAX_BYTES } from './validate.js';
 export { runTask } from './tasks.js';
 export { FILE_TYPES, selectTypes, scanHeaders, findFiles, carvedChunks, findForward } from './carve.js';
+export { NtfsVolume, NtfsError, parseNtfsBoot, parseRecycleI, normalizeOrig } from './ntfs.js';
 export {
   FsError, FatVolume, ExFatVolume, parseBoot, parseFatDir, parseExfatDir, lfnChecksum,
   findVolumes, outputParts, fileChunks, cp437,

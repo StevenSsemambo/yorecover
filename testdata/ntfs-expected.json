@@ -1,0 +1,125 @@
+{
+ "deleted": {
+  "docs/old.pdf": {
+   "mtime": 1710498600,
+   "sha256": "4e7144f197f3871b9eaf1eda006ea6c5a07b03ca563a9a78620b0bca553f60e4",
+   "size": 120009
+  },
+  "docs/tiny_deleted.txt": {
+   "mtime": 1710498600,
+   "sha256": "826670ef07f12a3b8c3d5bc68128dbf98e5de1e84e10cbe1692348082eabc291",
+   "size": 120
+  },
+  "frag/fragC.bin": {
+   "mtime": 1710498600,
+   "sha256": "dd5fca9e37f3f900f8beb73a7b65662d324874846c73860fbb9c28dfff02cb70",
+   "size": 245760
+  },
+  "trash/a.bin": {
+   "mtime": 1710498600,
+   "sha256": "18ec62cdfdde477460e87077256c68c92f3c02faea43ded239005965cb0f4ec3",
+   "size": 30000
+  },
+  "trash/inner/b.txt": {
+   "mtime": 1710498600,
+   "sha256": "a89193a5b47d549e8cc1ccf82dce5cb53c3446ebf082c205a2b855e9a07bc1a0",
+   "size": 100
+  }
+ },
+ "live": {
+  "docs/Résumé ünï.txt": {
+   "mtime": 1710498600,
+   "sha256": "753b6f7e9629922f686bcb8439c9a87cb1c30590bc0ff5b7ab6218b5c5c72fe2",
+   "size": 300
+  },
+  "docs/report.txt": {
+   "mtime": 1710498600,
+   "sha256": "ab0fb85121e014d9711a6aec869811162e11c80ac6754c48a4ee51736b115fea",
+   "size": 40000
+  },
+  "empty.txt": {
+   "mtime": 1710498600,
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "size": 0
+  },
+  "frag/fragA.bin": {
+   "mtime": 1710498600,
+   "sha256": "a2a1000d36270be1271dab4dd75a4ec40686490d47894c6a7e37a678b0ce7266",
+   "size": 245760
+  },
+  "frag/fragB.bin": {
+   "mtime": 1710498600,
+   "sha256": "e408f9767179aa80ae80550cfa7e5abc6b1be31482aeff03758ce95f47d2a6fd",
+   "size": 245760
+  },
+  "frag/fragD.bin": {
+   "mtime": 1710498600,
+   "sha256": "eb6d3029bc1c1390b68ba2f3b6bc75e0665cf274820dde563f65550e3c80c1e8",
+   "size": 245760
+  },
+  "photos/big.bin": {
+   "mtime": 1710498600,
+   "sha256": "cee189dc49c2bed9307e64d07d7b75b3d1d57b591c13c3e3ceee3ebd016e1a55",
+   "size": 600000
+  },
+  "photos/img1.bin": {
+   "mtime": 1710498600,
+   "sha256": "6bb13cacfa3efc6534093aa9c72b6ea0b3dabacebae67c92ceea08dad118d564",
+   "size": 80000
+  },
+  "readme.txt": {
+   "mtime": 1710498600,
+   "sha256": "ac9f39d4a759ba2cee0376d753a525c199a832510b2952674c2e91f91b99f9b0",
+   "size": 180
+  }
+ },
+ "recycle": {
+  "C:\\Users\\Steven\\Desktop\\budget 2026.xlsx": {
+   "deletedAt": 1710502200,
+   "emptied": true,
+   "id": "CCC333.xlsx",
+   "mtime": 1710498600,
+   "sha256": "6676de7e55cee14565f2afd04a003c2936f044785bef0e679e3d218df0aaaee7",
+   "size": 70000,
+   "ver": 2
+  },
+  "C:\\Users\\Steven\\Documents\\thesis.docx": {
+   "deletedAt": 1710502200,
+   "emptied": false,
+   "id": "AAA111.docx",
+   "mtime": 1710498600,
+   "sha256": "43213d9b0f6ccc0786973db0f2bdd83079b87a1d304a65914ea0ebe56e2d51fa",
+   "size": 50000,
+   "ver": 2
+  },
+  "C:\\Users\\Steven\\Pictures\\Trip": {
+   "children": {
+    "inner1.bin": "961940dd1f815683c584b402611bcd661fd62fa4abc89eb9da32637451f063ad",
+    "sub/inner2.txt": "e6b58315d335a985342ac7090860aa9d33eb39f2195458ec20ac11c902ba65d8"
+   },
+   "deletedAt": 1710502200,
+   "emptied": false,
+   "id": "EEE555",
+   "isDir": true,
+   "ver": 2
+  },
+  "C:\\Users\\Steven\\Pictures\\holiday photo.png": {
+   "deletedAt": 1710502200,
+   "emptied": false,
+   "id": "BBB222.png",
+   "mtime": 1710498600,
+   "sha256": "a906fe8caae73c9b5e2f192e20849c05fedde4fec23f18b677b5fa67bb846410",
+   "size": 20000,
+   "ver": 1
+  },
+  "C:\\Users\\Steven\\notes.txt": {
+   "deletedAt": 1710502200,
+   "emptied": true,
+   "id": "DDD444.txt",
+   "mtime": 1710498600,
+   "sha256": "370fdadf5132af9ba1b60cd73e0ba9653b17ebe6b42ba40cf7fff6e0fd4e1744",
+   "size": 90,
+   "ver": 2
+  }
+ }
+}
