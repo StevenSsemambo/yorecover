@@ -40,3 +40,13 @@ jobs:
           for t in linux/amd64 linux/arm64 windows/amd64 windows/386 darwin/arm64 darwin/amd64; do
             GOOS=${t%/*} GOARCH=${t#*/} CGO_ENABLED=0 go build -o /dev/null .
           done
+
+  desktop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Desktop app unit tests (drive lists, sector-aligned reads, bad sectors, safe writer)
+        run: node --test desktop/test/desktop.test.js

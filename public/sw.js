@@ -11,6 +11,7 @@ const FILES = [
   'css/app.css',
   'js/app.js',
   'js/sinks.js',
+  'js/desktop.js',
   'js/zip.js',
   'js/worker.js',
   'js/engine/index.js',

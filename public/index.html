@@ -46,10 +46,23 @@
         <div class="plug" aria-hidden="true"><i></i><i></i></div>
         <div class="body">
           <div class="empty-state" id="drive-empty">
-            <p class="drive-title">Drop a copy of your disk here</p>
-            <p class="drive-hint">A disk copy is one big file, usually ending in .img or .dd. <a href="#how" id="how-link">How to make one</a></p>
-            <div class="drive-actions">
-              <label class="btn btn-gold" for="file">Choose disk copy</label>
+            <div class="web-only">
+              <p class="drive-title">Drop a copy of your disk here</p>
+              <p class="drive-hint">A disk copy is one big file, usually ending in .img or .dd. <a href="#how" id="how-link">How to make one</a></p>
+              <div class="drive-actions">
+                <label class="btn btn-gold" for="file">Choose disk copy</label>
+              </div>
+            </div>
+            <div class="desktop-only">
+              <p class="drive-title">Choose the drive to recover from</p>
+              <p class="drive-hint">YoRecover reads the drive directly and never writes to it.</p>
+              <ul class="drives" id="drives-list" aria-live="polite"></ul>
+              <p class="drive-hint" id="drives-msg" role="status"></p>
+              <div class="drive-actions drive-tools">
+                <button class="btn btn-ghost-light" id="drives-refresh" type="button">Refresh the list</button>
+                <label class="check-light"><input type="checkbox" id="drives-internal"> Show the computer&rsquo;s own drives</label>
+                <label class="btn btn-ghost-light" for="file">Open a disk copy file</label>
+              </div>
             </div>
           </div>
 
@@ -71,8 +84,12 @@
               <button class="btn btn-ghost-light" id="cancel" type="button">Stop</button>
             </div>
             <p class="status" id="status" role="status" aria-live="polite"></p>
+            <p class="status" id="bad-note" hidden></p>
             <div class="drive-actions" id="again" hidden>
-              <label class="btn btn-ghost-light" for="file">Open another disk copy</label>
+              <label class="btn btn-ghost-light web-only" for="file">Open another disk copy</label>
+              <button class="btn btn-ghost-light desktop-only" id="btn-back" type="button">Choose another drive</button>
+              <button class="btn btn-ghost-light desktop-only" id="btn-image" type="button" hidden>Save a copy of this drive</button>
+              <button class="btn btn-gold desktop-only" id="btn-usecopy" type="button" hidden>Recover from the copy</button>
             </div>
           </div>
         </div>

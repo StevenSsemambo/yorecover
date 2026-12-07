@@ -1,0 +1,52 @@
+name: desktop app
+
+# Builds the Windows .exe and the Linux AppImage. Run it by hand (Actions tab, "Run workflow")
+# or push a tag such as v1.0.0 to also attach the files to a GitHub Release.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci || npm install
+        working-directory: desktop
+      - run: npm test
+        working-directory: desktop
+      # signAndEditExecutable=true here lets the build add the YoRecover icon to the .exe
+      - run: npx electron-builder --win --x64 -c.win.signAndEditExecutable=true -c.win.requestedExecutionLevel=requireAdministrator
+        working-directory: desktop
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+      - uses: actions/upload-artifact@v4
+        with: { name: YoRecover-windows, path: desktop/dist/*.exe }
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci || npm install
+        working-directory: desktop
+      - run: npm test
+        working-directory: desktop
+      - run: npx electron-builder --linux --x64
+        working-directory: desktop
+      - uses: actions/upload-artifact@v4
+        with: { name: YoRecover-linux, path: desktop/dist/*.AppImage }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: files, merge-multiple: true }
+      - uses: softprops/action-gh-release@v2
+        with: { files: files/* }

@@ -6,6 +6,7 @@ Built so nobody has to pay just to get their own files back.
 - **Nothing is uploaded.** Everything runs in the browser, on the person's own device.
 - **Works offline** after the first visit, and can be installed like an app.
 - **Read-only.** It never writes to the disk copy it recovers from.
+- **Desktop app (Windows and Linux).** The browser cannot read a raw USB drive. The desktop app can: choose the drive from a list and it recovers straight from it, no disk-copy step. It is the same interface and engine. See [`desktop/README.md`](desktop/README.md).
 
 ## How a person uses it
 
@@ -26,7 +27,7 @@ Built so nobody has to pay just to get their own files back.
 | Boot sector destroyed | Recovered through the backup boot sector (FAT32, exFAT, NTFS) |
 | FAT table wiped | Files stored in one piece; fragmented ones are flagged "Check that it opens" |
 | Quick-formatted (root folder wiped) | Files inside sub-folders with their names, under `_lost/` |
-| File system gone completely | Found by content, with generated names: photos (JPG, PNG, GIF, BMP, WebP), videos and phone media (MP4, MOV, 3GP, M4A, HEIC), voice notes and audio (Opus/OGG, WAV), PDFs, Word/Excel/PowerPoint (new and old DOC/XLS/PPT), ZIP and 7-Zip archives, and SQLite databases (WhatsApp, contacts, SMS) |
+| File system gone completely | Found by content, with generated names: photos (JPG, PNG, GIF, BMP, WebP), videos and phone media (MP4, MOV, 3GP, M4A, HEIC), voice notes and audio (Opus/OGG, WAV), PDFs, Word/Excel/PowerPoint (new and old DOC/XLS/PPT), MP3 and AMR audio, MKV/WebM video, camera RAW photos (CR2, NEF, ARW, DNG, TIFF), ZIP, 7-Zip and RAR archives, and SQLite databases (WhatsApp, contacts, SMS) |
 
 File systems: FAT12, FAT16, FAT32, exFAT and NTFS. Overwritten data cannot be recovered by any software.
 
@@ -69,6 +70,8 @@ The build command matters: it gives every release its own offline cache, so peop
 npm start            # http://localhost:8080 (applies the same headers as Netlify)
 npm test             # engine, formats, NTFS, advisor, integrity checks, ZIP writer and offline-cache checks (Node 18+, no dependencies)
 (cd native/yoimage && go test ./...)   # the imager (Go 1.21+)
+node --test desktop/test/desktop.test.js   # the desktop app's drive and file-writing code
+(cd desktop && npm install && npm run e2e)   # runs the real desktop app on a loop device (Linux, root, xvfb)
 cd python && python3 -m unittest test_yorecover test_fatfs   # the Python reference engine
 pip install playwright && playwright install chromium && npm run e2e   # full browser test
 ```
@@ -85,7 +88,7 @@ public/            the app (this folder is what gets deployed)
   js/zip.js        streaming ZIP writer (ZIP64 supported)
   js/worker.js     runs the heavy jobs off the main thread
   js/engine/       no dependencies, also runs in Node:
-    carve.js         content search for 12 file families
+    carve.js         content search for 17 file families
     fatfs.js         FAT12/16/32 and exFAT reader, volume discovery
     ntfs.js          NTFS reader: file table, deleted files, Recycle Bin
     validate.js      integrity checks (the CRCs the formats carry)
@@ -97,19 +100,23 @@ scripts/           serve.mjs (dev server), stamp.mjs (deploy-time cache version)
 test/              engine, formats and ZIP tests (Node) and the browser test (Playwright)
 testdata/          small disk images and expected hashes
 native/yoimage/   YoImage, the careful disk imager (Go)
+desktop/           the Windows/Linux desktop app (Electron): reads drives directly, copies failing ones with a bad-sector map
 python/            the original command-line tool (also useful for making disk copies), and the fixture builders
 ```
 
 ## Known limits
 
-- The app works on a disk copy, not on the drive itself (a browser restriction).
+- The website works on a disk copy, not on the drive itself (a browser restriction). The desktop app reads drives directly.
+- AMR voice recordings and RAR archives are tested only against files built from the format specifications (no free encoder exists). Real files from phones and WinRAR are still to be tried.
+- Camera RAW from Fuji (RAF) and Panasonic (RW2) is not found yet.
 - Saving straight into a folder needs Chrome or Edge on a computer. Other browsers get a ZIP download, built in memory, so very large selections need a computer with Chrome or Edge.
 - Chrome refuses to let web apps save directly into some system folders (Documents, Downloads). Make a new folder inside and choose that.
 - Folder saves cannot keep original file dates (browsers do not allow it); the ZIP keeps them and the report lists them.
 - Fragmented files on a disk whose FAT is destroyed cannot be reassembled by any tool.
 - exFAT: lost folders cannot be rediscovered the way they can on FAT. Search by content covers the rest.
 - OpenDocument files found by content are saved as `.odf`; rename to `.odt`, `.ods` or `.odp`.
-- Not yet tested on physical drives, only on disk images.
+- Not yet tested on physical USB sticks. The desktop app is tested end to end on a Linux loop device (FAT32 and NTFS). Its Windows drive listing and administrator prompt are written to Microsoft's documented behaviour but have never been run on Windows.
+- The desktop app copies failing drives with simple skip-ahead on bad sectors. For a badly failing drive use YoImage, which retries and trims.
 
 ## Licenses
 

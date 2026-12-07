@@ -41,6 +41,29 @@ export function blobSource(blob) {
   });
 }
 
+/** Source over a drive served by the desktop app as ranged reads (desktop/main.cjs). Works in the page and in a worker.
+ *  Always returns the full length asked for (up to the end of the drive), however the server splits it. */
+export function remoteSource(url, size, step = 4 * MB) {
+  return new CachedSource({
+    size,
+    async read(off, len) {
+      const out = new Uint8Array(len);
+      let got = 0;
+      while (got < len) {
+        const n = Math.min(step, len - got);
+        const r = await fetch(url, { headers: { Range: `bytes=${off + got}-${off + got + n - 1}` }, cache: 'no-store' });
+        if (r.status === 416) break;
+        if (!r.ok && r.status !== 206) throw new Error((await r.text()) || 'The drive could not be read.');
+        const b = new Uint8Array(await r.arrayBuffer());
+        if (!b.length) break;
+        out.set(b, got);
+        got += b.length;
+      }
+      return got === len ? out : out.subarray(0, got);
+    },
+  });
+}
+
 /** Source over an in-memory buffer (tests, small images). */
 export function bufferSource(buf) {
   // A plain Uint8Array view (Node Buffers would make slice() return views, not copies).

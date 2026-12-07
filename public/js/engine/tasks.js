@@ -2,10 +2,10 @@
 // stays responsive) and directly on the page where workers are unavailable. Runs in
 // Node too, which is how it is tested.
 //   runTask(task, { file, opts }, emit, signal) -> result
-// `file` is anything blobSource accepts (a File/Blob). `emit` receives
+// `file` is anything blobSource accepts (a File/Blob), or { remote: url, size } for a drive the desktop app serves. `emit` receives
 //   { kind: 'progress', phase, done, total } and { kind: 'found', items: [...] }.
 
-import { blobSource } from './source.js';
+import { blobSource, remoteSource } from './source.js';
 import { findFiles } from './carve.js';
 import { Sha256 } from './sha256.js';
 import { MB, checkAbort, yieldUI } from './util.js';
@@ -22,7 +22,7 @@ function throttled(emit, ms = 120) {
 }
 
 export async function runTask(task, { file, opts = {} }, emit, signal) {
-  const src = blobSource(file);
+  const src = file.remote ? remoteSource(file.remote, file.size) : blobSource(file);   // remote: a drive read by the desktop app
   const th = throttled(emit);
 
   if (task === 'carve') {

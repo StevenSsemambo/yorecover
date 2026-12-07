@@ -1,0 +1,67 @@
+{
+  "name": "yorecover-desktop",
+  "productName": "YoRecover",
+  "version": "1.0.0",
+  "description": "Free file recovery for flash disks and memory cards. Reads drives directly, never writes to them.",
+  "main": "main.cjs",
+  "private": true,
+  "author": "SayMyTech Developers",
+  "license": "MIT",
+  "scripts": {
+    "prepare-app": "node scripts/prepare.cjs",
+    "start": "node scripts/prepare.cjs && electron .",
+    "test": "node --test test/desktop.test.js",
+    "e2e": "node scripts/prepare.cjs && xvfb-run -a node test/e2e.cjs",
+    "dist:win": "node scripts/prepare.cjs && electron-builder --win --x64",
+    "dist:linux": "node scripts/prepare.cjs && electron-builder --linux --x64"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.saymytech.yorecover",
+    "productName": "YoRecover",
+    "copyright": "MIT License, SayMyTech Developers",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "drives.cjs",
+      "rawdisk.cjs",
+      "writer.cjs",
+      "www/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "compression": "normal",
+    "icon": "build/icon.png",
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "requestedExecutionLevel": "requireAdministrator",
+      "signAndEditExecutable": false
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Utility",
+      "artifactName": "YoRecover-${version}-${arch}.${ext}",
+      "syncDesktopName": true
+    },
+    "publish": null,
+    "portable": {
+      "artifactName": "YoRecover-${version}-portable.${ext}"
+    }
+  },
+  "desktopName": "yorecover.desktop"
+}

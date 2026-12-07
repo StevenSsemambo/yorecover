@@ -408,6 +408,263 @@ async function oleEnd(src, start, maxEnd) {
   return { length, ext };
 }
 
+const text = (b) => latin1(b);
+
+// -- MP3 ---------------------------------------------------------------------------------------------------------
+
+const MP3_BR = {
+  '1-1': [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448],
+  '1-2': [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384],
+  '1-3': [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
+  '2-1': [0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256],
+  '2-2': [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+};
+MP3_BR['2-3'] = MP3_BR['2-2'];
+const MP3_SR = { 3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000] };
+
+/** Length of the MPEG audio frame at b[o], or 0 if there is no valid frame header. Also returns its shape. */
+function mp3Frame(b, o) {
+  if (b[o] !== 0xFF || (b[o + 1] & 0xE0) !== 0xE0) return null;
+  const ver = (b[o + 1] >> 3) & 3, layer = (b[o + 1] >> 1) & 3;
+  const bri = b[o + 2] >> 4, sri = (b[o + 2] >> 2) & 3, pad = (b[o + 2] >> 1) & 1;
+  if (ver === 1 || layer === 0 || bri === 0 || bri === 15 || sri === 3) return null;
+  const v = ver === 3 ? 1 : 2, l = 4 - layer;                 // layer 1,2,3
+  const kbps = MP3_BR[`${v}-${l}`][bri];
+  const sr = MP3_SR[ver][sri];
+  let len;
+  if (l === 1) len = (Math.floor((12 * kbps * 1000) / sr) + pad) * 4;
+  else if (l === 3 && v === 2) len = Math.floor((72 * kbps * 1000) / sr) + pad;
+  else len = Math.floor((144 * kbps * 1000) / sr) + pad;
+  return { len, shape: `${ver}-${layer}-${sri}` };
+}
+
+async function mp3End(src, start, maxEnd) {
+  let pos = start, hasTag = false;
+  const head = await src.read(start, 10);
+  if (head.length < 10) return null;
+  if (eq(head, 0, ascii('ID3'))) {
+    if (head[3] < 2 || head[3] > 4 || (head[6] | head[7] | head[8] | head[9]) & 0x80) return null;
+    const size = (head[6] << 21) | (head[7] << 14) | (head[8] << 7) | head[9];
+    pos = start + 10 + size + (head[5] & 0x10 ? 10 : 0);
+    hasTag = true;
+  }
+  let frames = 0, shape = null;
+  for (;;) {
+    const b = await src.read(pos, 4);
+    if (b.length < 4) break;
+    const f = mp3Frame(b, 0);
+    if (!f || (shape && f.shape !== shape) || pos + f.len > maxEnd) break;
+      shape = f.shape;
+    pos += f.len;
+    frames++;
+    if (frames > 5000000) break;
+  }
+  if (frames < (hasTag ? 4 : 16)) return null;
+  const tail = await src.read(pos, 128);
+  if (tail.length === 128 && eq(tail, 0, ascii('TAG'))) pos += 128;
+  return { length: pos - start, ext: 'mp3' };
+}
+
+// -- AMR (older WhatsApp / phone voice recordings) -----------------------------------------------------------
+
+const AMR_NB = [13, 14, 16, 18, 20, 21, 27, 32, 6];
+const AMR_WB = [18, 24, 33, 37, 41, 47, 51, 59, 61, 6];
+
+async function amrEnd(src, start, maxEnd) {
+  const h = await src.read(start, 9);
+  let pos, sizes;
+  if (eq(h, 0, ascii('#!AMR\n'))) { pos = start + 6; sizes = AMR_NB; }
+  else if (eq(h, 0, ascii('#!AMR-WB\n'))) { pos = start + 9; sizes = AMR_WB; }
+  else return null;
+  let frames = 0;
+  for (;;) {
+    const b = await src.read(pos, 1);
+    if (!b.length) break;
+    const x = b[0];
+    // bit 7 and the two low bits are always 0, and real frames have the quality bit set; this also stops at padding zeros
+    if ((x & 0x83) !== 0 || !(x & 0x04)) break;
+    const ft = (x >> 3) & 15;
+    const len = ft === 15 ? 1 : sizes[ft];
+    if (!len || pos + len > maxEnd) break;
+    pos += len;
+    frames++;
+  }
+  if (frames < 25) return null;
+  return { length: pos - start, ext: 'amr' };
+}
+
+// -- Matroska / WebM ------------------------------------------------------------------------------------------
+
+function ebmlVint(b, o) {
+  const first = b[o];
+  if (!first) return null;
+  let len = 1;
+  while (!(first & (0x80 >> (len - 1)))) len++;
+  if (len > 8 || o + len > b.length) return null;
+  let v = first & (0xFF >> len), allOnes = v === (0xFF >> len);
+  for (let i = 1; i < len; i++) { v = v * 256 + b[o + i]; if (b[o + i] !== 0xFF) allOnes = false; }
+  return { len, value: v, unknown: allOnes };
+}
+
+async function mkvEnd(src, start, maxEnd) {
+  const b = await src.read(start, 64);
+  if (b.length < 40 || !eq(b, 0, Uint8Array.of(0x1A, 0x45, 0xDF, 0xA3))) return null;
+  const hs = ebmlVint(b, 4);
+  if (!hs || hs.unknown || hs.value > 50) return null;
+  const segAt = 4 + hs.len + hs.value;
+  const seg = await src.read(start + segAt, 16);
+  if (seg.length < 12 || !eq(seg, 0, Uint8Array.of(0x18, 0x53, 0x80, 0x67))) return null;
+  const ss = ebmlVint(seg, 4);
+  if (!ss || ss.unknown) return null;
+  const length = segAt + 4 + ss.len + ss.value;
+  if (start + length > maxEnd) return null;
+  return { length, ext: text(b.subarray(0, 40)).includes('webm') ? 'webm' : 'mkv' };
+}
+
+// -- TIFF and camera RAW (CR2, NEF, ARW, DNG, TIFF) ---------------------------------------------------------------
+
+const TIFF_SIZE = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8, 4];
+
+async function tiffEnd(src, start, maxEnd) {
+  const h = await src.read(start, 16);
+  if (h.length < 16) return null;
+  const le = h[0] === 0x49 && h[1] === 0x49 && h[2] === 0x2A && h[3] === 0;
+  const be = h[0] === 0x4D && h[1] === 0x4D && h[2] === 0 && h[3] === 0x2A;
+  if (!le && !be) return null;
+  const r16 = (b, o) => (le ? u16(b, o) : u16be(b, o));
+  const r32 = (b, o) => (le ? u32(b, o) : u32be(b, o));
+  const limit = maxEnd - start;
+  let end = 8, make = '', dng = false;
+  const seen = new Set();
+  const stripOff = new Map(), stripLen = new Map();       // keyed by IFD offset and tag family
+  const bump = (o, n) => { if (o + n > limit) throw new RangeError('outside'); if (o + n > end) end = o + n; };
+
+  async function readArray(off, type, count) {
+    const sz = TIFF_SIZE[type] || 0;
+    if (!sz || count > 200000) return [];
+    const raw = await src.read(start + off, sz * count);
+    if (raw.length < sz * count) throw new RangeError('short');
+    const out = [];
+    for (let i = 0; i < count; i++) out.push(sz === 2 ? r16(raw, i * 2) : r32(raw, i * 4));
+    return out;
+  }
+
+  async function ifd(off, depth) {
+    if (depth > 4 || seen.has(off) || off < 8 || off >= limit) return;
+    seen.add(off);
+    const c = await src.read(start + off, 2);
+    if (c.length < 2) throw new RangeError('short');
+    const n = r16(c, 0);
+    if (n === 0 || n > 1000) throw new RangeError('bad ifd');
+    const body = await src.read(start + off + 2, n * 12 + 4);
+    if (body.length < n * 12 + 4) throw new RangeError('short');
+    bump(off, 2 + n * 12 + 4);
+    const tags = {};
+    for (let i = 0; i < n; i++) {
+      const o = i * 12;
+      const tag = r16(body, o), type = r16(body, o + 2), count = r32(body, o + 4);
+      const sz = (TIFF_SIZE[type] || 0) * count;
+      const valueAt = sz <= 4 ? null : r32(body, o + 8);
+      if (valueAt !== null) bump(valueAt, sz);
+      tags[tag] = { type, count, inline: o + 8, valueAt };
+      if (tag === 50706) dng = true;
+    }
+    const arr = async (t) => {
+      const e = tags[t];
+      if (!e) return [];
+      if (e.valueAt === null) {
+        const sz = TIFF_SIZE[e.type] || 0;
+        const out = [];
+        for (let i = 0; i < e.count; i++) out.push(sz === 2 ? r16(body, e.inline + i * 2) : r32(body, e.inline + i * 4));
+        return out;
+      }
+      return readArray(e.valueAt, e.type, e.count);
+    };
+    if (tags[271] && !make && tags[271].valueAt !== null) {
+      make = text(await src.read(start + tags[271].valueAt, Math.min(tags[271].count, 32)));
+    }
+    for (const [o, l] of [[273, 279], [324, 325], [513, 514]]) {
+      const offs = await arr(o), lens = await arr(l);
+      for (let i = 0; i < offs.length && i < lens.length; i++) bump(offs[i], lens[i]);
+    }
+    for (const t of [330, 34665, 34853]) for (const sub of await arr(t)) await ifd(sub, depth + 1);
+    const next = r32(body, n * 12);
+    if (next) await ifd(next, depth + 1);
+  }
+
+  try {
+    await ifd(r32(h, 4), 0);
+  } catch (e) {
+    if (e instanceof RangeError) return null;
+    throw e;
+  }
+  if (end < 1024) return null;
+  let ext = 'tif';
+  if (le && h[8] === 0x43 && h[9] === 0x52) ext = 'cr2';
+  else if (dng) ext = 'dng';
+  else if (/^NIKON/i.test(make)) ext = 'nef';
+  else if (/^SONY/i.test(make)) ext = 'arw';
+  return { length: end, ext };
+}
+
+// -- RAR (4 and 5) ---------------------------------------------------------------------------------------------------------------
+
+function vint(b, o) {
+  let v = 0, mul = 1;
+  for (let i = 0; i < 10 && o + i < b.length; i++) {
+    v += (b[o + i] & 0x7F) * mul;
+    if (!(b[o + i] & 0x80)) return { value: v, len: i + 1 };
+    mul *= 128;
+  }
+  return null;
+}
+
+async function rarEnd(src, start, maxEnd) {
+  const m = await src.read(start, 8);
+  if (!eq(m, 0, ascii('Rar!\x1A\x07'))) return null;
+  let pos, files = 0;
+  if (m[6] === 0) {
+    pos = start + 7;
+    for (let n = 0; n < 1000000; n++) {
+      const b = await src.read(pos, 11);
+      if (b.length < 7) return null;
+      const type = b[2], flags = u16(b, 3), hsize = u16(b, 5);
+      if (type < 0x72 || type > 0x7B || hsize < 7) return null;
+      const hdr = await src.read(pos, hsize);
+      if (hdr.length < hsize || (crc32(hdr.subarray(2)) & 0xFFFF) !== u16(hdr, 0)) return null;
+      let total = hsize;
+      if (flags & 0x8000) total += u32(b, 7);
+      if (type === 0x74) files++;
+      pos += total;
+      if (pos > maxEnd) return null;
+      if (type === 0x7B) return files ? { length: pos - start, ext: 'rar' } : null;
+    }
+    return null;
+  }
+  if (m[6] === 1 && m[7] === 0) {
+    pos = start + 8;
+    for (let n = 0; n < 1000000; n++) {
+      const b = await src.read(pos, 64);
+      if (b.length < 8) return null;
+      const hs = vint(b, 4);
+      if (!hs || hs.value < 2 || hs.value > 1 << 20) return null;
+      const hdr = await src.read(pos + 4, hs.len + hs.value);
+      if (hdr.length < hs.len + hs.value || crc32(hdr) !== u32(b, 0)) return null;
+      const type = vint(hdr, hs.len);
+      const flags = vint(hdr, hs.len + type.len);
+      let q = hs.len + type.len + flags.len, data = 0;
+      if (flags.value & 1) { const x = vint(hdr, q); q += x.len; }
+      if (flags.value & 2) { data = vint(hdr, q).value; }
+      if (type.value === 2) files++;
+      pos += 4 + hs.len + hs.value + data;
+      if (pos > maxEnd) return null;
+      if (type.value === 5) return files ? { length: pos - start, ext: 'rar' } : null;
+    }
+  }
+  return null;
+}
+
+
 // -- the table, scanning and carving -------------------------------------------------
 
 export const FILE_TYPES = [
@@ -422,6 +679,11 @@ export const FILE_TYPES = [
   { name: 'ogg', label: 'Voice notes and audio (Opus, OGG)', header: ascii('OggS'), finder: oggEnd, maxSize: 512 * MB },
   { name: 'riff', label: 'Audio, video and images (WAV, AVI, WebP)', header: ascii('RIFF'), finder: riffEnd, maxSize: 4096 * MB },
   { name: 'sqlite', label: 'Databases (SQLite: WhatsApp, contacts, SMS)', header: SQLITE_MAGIC, finder: sqliteEnd, maxSize: 2048 * MB },
+  { name: 'mp3', label: 'Music (MP3)', header: ascii('ID3'), alt: [...[0xFB, 0xFA, 0xF3, 0xF2, 0xE3, 0xE2].map((x) => ({ header: Uint8Array.of(0xFF, x) }))], finder: mp3End, maxSize: 512 * MB },
+  { name: 'amr', label: 'Voice recordings (AMR)', header: ascii('#!AMR'), finder: amrEnd, maxSize: 256 * MB },
+  { name: 'mkv', label: 'Videos (MKV, WebM)', header: Uint8Array.of(0x1A, 0x45, 0xDF, 0xA3), finder: mkvEnd, maxSize: 16384 * MB },
+  { name: 'tiff', label: 'Camera RAW and TIFF photos (CR2, NEF, ARW, DNG, TIFF)', header: Uint8Array.of(0x49, 0x49, 0x2A, 0), alt: [{ header: Uint8Array.of(0x4D, 0x4D, 0, 0x2A) }], finder: tiffEnd, maxSize: 512 * MB },
+  { name: 'rar', label: 'RAR archives', header: ascii('Rar!\x1A\x07'), finder: rarEnd, maxSize: 16384 * MB },
   { name: '7z', label: '7-Zip archives', header: Uint8Array.of(0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C), finder: sevenZipEnd, maxSize: 2048 * MB },
 ];
 
@@ -436,7 +698,8 @@ export function selectTypes(names) {
 /** Pass 1: every offset where a file header appears. Files sit on sector
  *  boundaries, so by default only multiples of `align` (512) are checked. */
 export async function scanHeaders(src, types, { align = 512, onProgress, signal } = {}) {
-  const hdrs = types.map((t) => ({ name: t.name, h: t.header, o: t.headerOffset || 0 }));
+  const hdrs = types.flatMap((t) => [{ header: t.header, headerOffset: t.headerOffset }, ...(t.alt || [])]
+    .map((x) => ({ name: t.name, h: x.header, o: x.headerOffset || 0 })));
   const maxLen = Math.max(...hdrs.map((x) => x.o + x.h.length));
   const CHUNK = 8 * MB;
   const hits = [];
@@ -464,7 +727,7 @@ export async function scanHeaders(src, types, { align = 512, onProgress, signal 
     await yieldUI();
   }
   hits.sort((a, b) => a[0] - b[0]);
-  return hits;
+  return hits.filter((h, i) => i === 0 || h[0] !== hits[i - 1][0] || h[1] !== hits[i - 1][1]);
 }
 
 /** Find every recoverable file. Returns [{type, offset, size}] in disk order. */

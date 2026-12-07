@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node scripts/serve.mjs",
     "stamp": "node scripts/stamp.mjs",
-    "test": "node scripts/stamp.mjs --check && node --test test/engine.test.js test/zip.test.js test/formats.test.js test/ntfs.test.js test/advisor.test.js",
+    "test": "node scripts/stamp.mjs --check && node --test test/engine.test.js test/zip.test.js test/formats.test.js test/ntfs.test.js test/advisor.test.js test/types2.test.js",
     "e2e": "python3 test/e2e.py"
   },
   "engines": { "node": ">=18" },

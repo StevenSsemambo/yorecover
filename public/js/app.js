@@ -6,6 +6,9 @@ import * as E from './engine/index.js';
 import {
   caps, FolderSink, ZipSink, SingleSink, openZipTarget, openSingleTarget, TooBigForMemory, csvEscape,
 } from './sinks.js';
+import { D, desktopTarget, pickDesktopFolder } from './desktop.js';
+
+if (D) document.body.classList.add('is-desktop');
 
 const $ = (sel) => document.querySelector(sel);
 const el = (tag, cls, text) => {
@@ -18,12 +21,12 @@ const MB = 1024 * 1024;
 const PAGE = 300;
 
 const APP_VERSION = '1.1.0';
-const PHOTO = new Set(['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'heic', 'avif', 'tif', 'tiff']);
+const PHOTO = new Set(['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'heic', 'avif', 'tif', 'tiff', 'cr2', 'nef', 'arw', 'dng']);
 const MEDIA = new Set(['mp4', 'm4v', 'mov', '3gp', '3g2', 'm4a', 'ogg', 'opus', 'wav', 'avi', 'mp3', 'amr', 'mkv', 'webm', 'flac']);
 const THUMB_EXT = new Set(['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp']);
 const CHECK_EXT = new Set([...THUMB_EXT, 'zip', 'docx', 'xlsx', 'pptx', 'odf', 'apk', 'jar', 'ogg', 'opus', '7z']);
-const MEDIA_MIME = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', '3gp': 'video/3gpp', m4a: 'audio/mp4', ogg: 'audio/ogg', opus: 'audio/ogg', wav: 'audio/wav' };
-const AUDIO = new Set(['m4a', 'ogg', 'opus', 'wav']);
+const MEDIA_MIME = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', '3gp': 'video/3gpp', m4a: 'audio/mp4', ogg: 'audio/ogg', opus: 'audio/ogg', wav: 'audio/wav', mp3: 'audio/mpeg' };
+const AUDIO = new Set(['m4a', 'ogg', 'opus', 'wav', 'mp3']);
 const DOCS = new Set(['pdf', 'doc', 'docx', 'msg', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'odf', 'txt', 'rtf', 'csv', 'md']);
 const TEXTY = new Set(['txt', 'csv', 'md', 'log', 'json', 'xml', 'html', 'htm', 'ini', 'tsv', 'srt']);
 const IMG_MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp' };
@@ -49,6 +52,7 @@ const PHASE = {
 };
 
 const state = {
+  disk: null, copy: null,   // desktop only: the drive or copy being read, and the copy just made
   file: null, src: null, volumes: [],
   items: [], keys: new Set(), startOffsets: new Set(), carveCounts: {}, dupes: 0,
   selected: new Set(), filter: 'all', q: '', shown: PAGE, filtered: [],
@@ -497,6 +501,7 @@ function runJob(fn) {
 }
 
 function afterJob() {
+  noteBadSectors();
   $('#results').hidden = false;
   $('#savebar').hidden = state.items.length === 0;
   updateSummary();
@@ -625,10 +630,22 @@ function resetState() {
   $('#rows').replaceChildren();
 }
 
-async function openFile(file) {
+async function releaseDisk() {
+  const d = state.disk;
+  state.disk = null;
+  if (d && D) { try { await D.close(d.id); } catch { /* already closed */ } }
+}
+
+/** `file` is a File from the browser, or (desktop app) { name, size, remote: url } for a drive being read directly. */
+async function openFile(file, disk) {
   if (state.ctrl) { state.ctrl.abort(); try { await state.job; } catch { /* already reported */ } }
+  await releaseDisk();
   resetState();
   state.file = file;
+  state.disk = disk || null;
+  $('#bad-note').hidden = true;
+  $('#btn-image').hidden = !(disk && disk.isDrive);
+  $('#btn-usecopy').hidden = true;
   $('#drive-empty').hidden = true;
   $('#drive-loaded').hidden = false;
   $('#drive-name').textContent = file.name;
@@ -640,11 +657,11 @@ async function openFile(file) {
   drawMap();
 
   if (file.size < 512) {
-    setStatus('This file is too small to be a disk copy. A disk copy is usually hundreds of megabytes or more.');
+    setStatus(disk ? 'This drive is too small to read.' : 'This file is too small to be a disk copy. A disk copy is usually hundreds of megabytes or more.');
     setBusy(false);
     return;
   }
-  state.src = E.blobSource(file);
+  state.src = file.remote ? E.remoteSource(file.remote, file.size) : E.blobSource(file);
   await runJob((signal) => jobFileSystem(signal));
 }
 
@@ -674,6 +691,116 @@ drive.addEventListener('drop', (e) => {
   const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
   if (f) openFile(f);
 });
+
+// -- desktop: choosing a drive, and copying a failing one -------------------------------------------------------------
+
+function driveSub(d) {
+  const bits = [E.formatBytes(d.size), d.usb ? 'USB' : d.removable ? 'Removable' : 'Internal'];
+  if (d.mountpoints.length) bits.push(d.mountpoints.slice(0, 3).join(', '));
+  if (d.system) bits.push('the computer\u2019s own drive');
+  return bits.join(', ');
+}
+
+async function refreshDrives() {
+  const list = $('#drives-list'), msg = $('#drives-msg');
+  list.replaceChildren();
+  msg.textContent = 'Looking for drives';
+  let drives;
+  try { drives = await D.listDrives(); } catch (e) {
+    msg.textContent = e.code === 'UNSUPPORTED' ? e.message : 'The drives could not be listed' + (e.message ? ': ' + e.message : '.');
+    return;
+  }
+  const showAll = $('#drives-internal').checked;
+  const shown = drives.filter((d) => showAll || d.removable);
+  for (const d of shown) {
+    const li = el('li', 'drive-row');
+    const info = el('div');
+    info.append(el('strong', null, d.name), el('span', null, driveSub(d)));
+    const b = el('button', 'btn btn-gold', 'Scan this drive');
+    b.type = 'button';
+    b.addEventListener('click', () => openDrive(d));
+    li.append(info, b);
+    list.append(li);
+  }
+  msg.textContent = shown.length ? '' : (showAll
+    ? 'No drives were found.'
+    : 'No USB drive or memory card was found. Plug it in and choose Refresh the list. If it is plugged in, tick the box below to show every drive.');
+}
+
+async function openDrive(d) {
+  $('#drives-msg').textContent = 'Opening the drive';
+  let disk;
+  try { disk = await D.openDrive(d.path); } catch (e) { $('#drives-msg').textContent = e.message || 'The drive could not be opened.'; return; }
+  await openFile({ name: d.name, size: disk.size, remote: disk.url }, { id: disk.id, isDrive: true });
+}
+
+async function backToDrives() {
+  if (state.ctrl) { state.ctrl.abort(); try { await state.job; } catch { /* reported */ } }
+  await releaseDisk();
+  resetState();
+  state.src = null;
+  document.body.classList.remove('has-file');
+  $('#drive-loaded').hidden = true;
+  $('#drive-empty').hidden = false;
+  $('#results').hidden = true;
+  $('#savebar').hidden = true;
+  refreshDrives();
+}
+
+async function noteBadSectors() {
+  if (!D || !state.disk) return;
+  try {
+    const n = await D.bad(state.disk.id);
+    const note = $('#bad-note');
+    note.hidden = !n;
+    if (n) note.textContent = `${n} unreadable ${n === 1 ? 'sector' : 'sectors'} on this drive were skipped. Files stored there may be damaged. For a drive that is failing, save a copy of it first: the copy comes with a bad-sector map that marks the affected files.`;
+  } catch { /* the drive may have been closed */ }
+}
+
+async function imageDrive() {
+  if (!state.disk || state.busy) return;
+  const ctrl = new AbortController();
+  state.ctrl = ctrl;
+  ctrl.signal.addEventListener('abort', () => D.imageCancel());
+  setBusy(true);
+  const stop = D.onImageProgress((p) => {
+    const pct = p.total ? Math.min(100, Math.round((p.done / p.total) * 100)) : 0;
+    $('#prog').value = pct;
+    $('#busy-text').textContent = `Copying the drive: ${pct}% (${E.formatBytes(p.done)} of ${E.formatBytes(p.total)})`;
+  });
+  try {
+    const r = await D.imageDrive(state.disk.id);
+    if (r) {
+      state.copy = r;
+      setStatus(`The copy \u201c${r.label}\u201d is saved, with its bad-sector map.` + (r.bad ? ` ${r.bad} unreadable sectors were filled with zeros.` : ' Every sector was read.') + ' You can unplug the drive and recover from the copy.');
+      $('#btn-usecopy').hidden = false;
+    }
+  } catch (e) {
+    setStatus(e && e.name === 'AbortError' ? 'Copying was stopped. The partial copy was removed.' : (e && e.message) || 'The copy could not be made.');
+  } finally {
+    stop();
+    state.ctrl = null;
+    setBusy(false);
+  }
+}
+
+async function useCopy() {
+  if (!state.copy) return;
+  const r = state.copy;
+  let disk, mapText = null;
+  try { disk = await D.openCopy(r.token); mapText = await D.copyMap(r.token); } catch (e) { setStatus(e.message || 'The copy could not be opened.'); return; }
+  await openFile({ name: r.label, size: disk.size, remote: disk.url }, { id: disk.id, isDrive: false });
+  if (mapText) await loadMapFile(new Blob([mapText]));
+}
+
+if (D) {
+  $('#drives-refresh').addEventListener('click', refreshDrives);
+  $('#drives-internal').addEventListener('change', refreshDrives);
+  $('#btn-back').addEventListener('click', backToDrives);
+  $('#btn-image').addEventListener('click', imageDrive);
+  $('#btn-usecopy').addEventListener('click', useCopy);
+  refreshDrives();
+}
 
 // -- reading one item (preview and saving) ----------------------------------------------------------------------
 
@@ -783,6 +910,12 @@ function chosenMethod() {
 }
 
 async function makeSink(method, items, total) {
+  if (D) {
+    const driveId = state.disk && state.disk.id;
+    if (method === 'folder') return pickDesktopFolder(driveId);
+    if (method === 'zip') return new ZipSink(await desktopTarget('YoRecover-files.zip', 'zip', driveId));
+    return new SingleSink(await desktopTarget(items[0].name, 'file', driveId));
+  }
   if (method === 'folder') {
     const root = await window.showDirectoryPicker({ mode: 'readwrite' });
     return new FolderSink(root);
@@ -848,6 +981,7 @@ async function* guarded(iter, signal, onBytes) {
 }
 
 function saveProblem(e) {
+  if (e && e.code === 'SAME_DRIVE') return e.message;
   if (e instanceof TooBigForMemory) {
     return 'This browser can only build ZIP files in memory, and the selection is too large for that. Select fewer files, or use Chrome or Edge on a computer.';
   }
@@ -969,7 +1103,7 @@ $('#sv-done').addEventListener('click', () => { $('#sv-prog').hidden = false; sv
 // save destination choices depend on the browser
 (function initDest() {
   const radios = [...document.querySelectorAll('input[name="dest"]')];
-  if (!caps.folder) {
+  if (!caps.folder && !D) {
     $('#dest-folder-l').hidden = true;
     radios.find((r) => r.value === 'zip').checked = true;
   } else {
@@ -994,7 +1128,7 @@ $('#install-btn').addEventListener('click', async () => {
 });
 window.addEventListener('appinstalled', () => { $('#install-btn').hidden = true; });
 
-if ('serviceWorker' in navigator) {
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   let reloading = false;
   const offer = (worker) => {
     $('#update').hidden = false;

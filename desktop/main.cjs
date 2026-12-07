@@ -1,0 +1,307 @@
+'use strict';
+// YoRecover desktop: the same app as the web version, plus direct, read-only access to drives.
+// The window only ever loads the bundled app (app://yorecover/). It cannot name a file path:
+// drives come from the list made here, and save locations are chosen in native dialogs and handed
+// back as opaque tokens.
+
+const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, session, shell } = require('electron');
+const fs = require('node:fs');
+const fsp = fs.promises;
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const { listDrives, isOnSourceDrive } = require('./drives.cjs');
+const { AlignedReader, copyDisk, formatMap, MAX_READ } = require('./rawdisk.cjs');
+const { openUnique, OutFile } = require('./writer.cjs');
+
+const ORIGIN = 'app://yorecover';
+const WWW = path.join(__dirname, 'www');
+
+if (process.platform === 'linux') app.commandLine.appendSwitch('no-sandbox'); // AppImage + root: the sandbox helper cannot run
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.woff': 'font/woff', '.txt': 'text/plain; charset=utf-8',
+};
+
+let win = null;
+let lastDrives = [];
+const disks = new Map();      // id -> { reader, fh, drive|null, path }
+const tokens = new Map();     // token -> { kind: 'folder'|'file'|'copy', path }
+const writers = new Map();    // id -> { out: OutFile, used }
+const usedNames = new Map();  // folder token -> Set of names used
+let imaging = null;
+
+const newId = () => crypto.randomBytes(8).toString('hex');
+
+function handle(channel, fn) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    const url = event.senderFrame && event.senderFrame.url;
+    if (!url || !url.startsWith(ORIGIN + '/')) return { __error: true, code: 'DENIED', message: 'Not allowed.' };
+    try {
+      return await fn(event, ...args);
+    } catch (e) {
+      return { __error: true, code: e.code || 'ERROR', name: e.name, message: e.message || String(e) };
+    }
+  });
+}
+
+function permissionHint(e) {
+  if (e.code === 'PERMISSION' || e.code === 'EACCES' || e.code === 'EPERM') {
+    return Object.assign(new Error(process.platform === 'win32'
+      ? 'Windows refused access to the drive. Close YoRecover, then right-click it and choose Run as administrator.'
+      : 'Permission to read the drive was refused. Start YoRecover with sudo, or add your user to the "disk" group.'), { code: 'PERMISSION' });
+  }
+  return e;
+}
+
+// -- drives ------------------------------------------------------------------------------------------------
+
+handle('drives:list', async () => {
+  lastDrives = await listDrives();
+  return lastDrives.map((d) => ({ ...d, mountpoints: d.mountpoints.slice() }));
+});
+
+handle('drive:open', async (_e, drivePath) => {
+  if (!lastDrives.length) lastDrives = await listDrives();
+  const drive = lastDrives.find((d) => d.path === drivePath);
+  if (!drive) throw Object.assign(new Error('That drive is no longer listed. Refresh the list.'), { code: 'GONE' });
+  let fh;
+  try { fh = await fsp.open(drive.path, 'r'); } catch (e) { throw permissionHint(e); }
+  const reader = new AlignedReader(fh, drive.size, drive.sector);
+  try { await reader.read(0, drive.sector); } catch (e) { await fh.close().catch(() => {}); throw permissionHint(e); }
+  const id = newId();
+  disks.set(id, { reader, fh, drive, path: drive.path });
+  return { id, size: reader.size, sector: drive.sector, name: drive.name, system: drive.system, url: `${ORIGIN}/_disk/${id}` };
+});
+
+handle('drive:bad', async (_e, id) => {
+  const d = disks.get(id);
+  return d ? d.reader.badSectors : 0;
+});
+
+handle('drive:close', async (_e, id) => {
+  const d = disks.get(id);
+  if (!d) return true;
+  disks.delete(id);
+  await d.fh.close().catch(() => {});
+  return true;
+});
+
+handle('copy:open', async (_e, token) => {
+  const t = tokens.get(token);
+  if (!t || t.kind !== 'copy') throw new Error('Unknown disk copy.');
+  const fh = await fsp.open(t.path, 'r');
+  const st = await fh.stat();
+  const reader = new AlignedReader(fh, st.size, 1);
+  const id = newId();
+  disks.set(id, { reader, fh, drive: null, path: t.path });
+  return { id, size: reader.size, sector: 512, name: path.basename(t.path), system: false, url: `${ORIGIN}/_disk/${id}` };
+});
+
+handle('copy:map', async (_e, token) => {
+  const t = tokens.get(token);
+  if (!t || t.kind !== 'copy') throw new Error('Unknown disk copy.');
+  try { return await fsp.readFile(t.path + '.map', 'utf8'); } catch { return null; }
+});
+
+// -- choosing where to save --------------------------------------------------------------------------------
+
+function refuseSameDrive(dest, driveId) {
+  const d = driveId && disks.get(driveId);
+  if (d && d.drive && isOnSourceDrive(dest, d.drive)) {
+    throw Object.assign(new Error('That location is on the drive you are recovering from. Choose a folder on a different drive, so the files being recovered are not overwritten.'), { code: 'SAME_DRIVE' });
+  }
+}
+
+handle('pick:folder', async (_e, driveId) => {
+  const r = await dialog.showOpenDialog(win, { title: 'Choose where to save the recovered files', properties: ['openDirectory', 'createDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const p = await fsp.realpath(r.filePaths[0]);
+  refuseSameDrive(p, driveId);
+  const token = newId();
+  tokens.set(token, { kind: 'folder', path: p });
+  usedNames.set(token, new Set());
+  return { token, label: p };
+});
+
+handle('pick:file', async (_e, name, kind, driveId) => {
+  const filters = kind === 'zip' ? [{ name: 'ZIP file', extensions: ['zip'] }]
+    : kind === 'image' ? [{ name: 'Disk copy', extensions: ['img'] }] : [];
+  const r = await dialog.showSaveDialog(win, { title: 'Save as', defaultPath: String(name || 'file'), filters });
+  if (r.canceled || !r.filePath) return null;
+  refuseSameDrive(path.dirname(r.filePath), driveId);
+  const token = newId();
+  tokens.set(token, { kind: 'file', path: r.filePath });
+  return { token, label: path.basename(r.filePath) };
+});
+
+handle('write:open', async (_e, token, parts) => {
+  const t = tokens.get(token);
+  if (!t) throw new Error('Unknown save location.');
+  const wid = newId();
+  if (t.kind === 'folder') {
+    const { fh, full, savedAs } = await openUnique(t.path, parts, usedNames.get(token));
+    writers.set(wid, new OutFile(fh, full));
+    return { wid, savedAs };
+  }
+  if (t.kind === 'file') {
+    const fh = await fsp.open(t.path, 'w');
+    writers.set(wid, new OutFile(fh, t.path));
+    return { wid, savedAs: path.basename(t.path) };
+  }
+  throw new Error('Not a save location.');
+});
+
+const writer = (wid) => {
+  const w = writers.get(wid);
+  if (!w) throw new Error('The file is not open for writing.');
+  return w;
+};
+handle('write:chunk', async (_e, wid, chunk) => {
+  if (!(chunk instanceof Uint8Array)) throw new Error('Bad data.');
+  await writer(wid).write(chunk);
+  return true;
+});
+handle('write:close', async (_e, wid, mtimeMs) => { await writer(wid).close(mtimeMs); writers.delete(wid); return true; });
+handle('write:abort', async (_e, wid) => {
+  const w = writers.get(wid);
+  if (w) { writers.delete(wid); await w.abort(); }
+  return true;
+});
+
+// -- saving a copy of the whole drive ------------------------------------------------------------------------
+
+handle('image:start', async (event, id) => {
+  const d = disks.get(id);
+  if (!d) throw new Error('The drive is not open.');
+  if (imaging) throw new Error('A disk copy is already being made.');
+  const r = await dialog.showSaveDialog(win, { title: 'Save a copy of the drive as', defaultPath: 'flash-disk-copy.img', filters: [{ name: 'Disk copy', extensions: ['img'] }] });
+  if (r.canceled || !r.filePath) return null;
+  refuseSameDrive(path.dirname(r.filePath), id);
+  try {
+    const st = await fsp.statfs(path.dirname(r.filePath));
+    if (st.bavail * st.bsize < d.reader.size + 16 * 1024 * 1024) {
+      throw Object.assign(new Error('There is not enough free space for the copy. It needs ' + Math.ceil(d.reader.size / 1e9) + ' GB.'), { code: 'NO_SPACE' });
+    }
+  } catch (e) { if (e.code === 'NO_SPACE') throw e; }
+  const out = await fsp.open(r.filePath, 'w');
+  const ctrl = new AbortController();
+  imaging = ctrl;
+  let last = 0;
+  try {
+    const res = await copyDisk(d.reader, out, {
+      signal: ctrl.signal,
+      onProgress: (p) => {
+        const now = Date.now();
+        if (now - last > 200 || p.done === p.total) { last = now; event.sender.send('image:progress', p); }
+      },
+    });
+    await out.close();
+    await fsp.writeFile(r.filePath + '.map', formatMap(d.reader.size, res.badRanges, 'YoRecover desktop, ' + d.path));
+    const token = newId();
+    tokens.set(token, { kind: 'copy', path: r.filePath });
+    return { token, label: path.basename(r.filePath), bytes: res.bytes, bad: res.bad };
+  } catch (e) {
+    await out.close().catch(() => {});
+    await fsp.unlink(r.filePath).catch(() => {});
+    throw e;
+  } finally {
+    imaging = null;
+  }
+});
+handle('image:cancel', async () => { if (imaging) imaging.abort(); return true; });
+
+// -- window and the bundled app -------------------------------------------------------------------------------
+
+// The opened drive is served as ranged reads (HTTP Range) under the app's own address, so the page and its
+// background worker can both read it with fetch(). Read-only: there is no way to write through this.
+async function serveDisk(req, url) {
+  const d = disks.get(url.pathname.slice('/_disk/'.length));
+  const m = /^bytes=(\d+)-(\d+)$/.exec(req.headers.get('range') || '');
+  if (!d || !m) return new Response('Bad request', { status: 400 });
+  const a = Number(m[1]), want = Math.min(Number(m[2]) - a + 1, MAX_READ);
+  if (!Number.isSafeInteger(a) || want <= 0 || a >= d.reader.size) return new Response('Out of range', { status: 416, headers: { 'content-range': `bytes */${d.reader.size}` } });
+  try {
+    const data = await d.reader.read(a, want);
+    return new Response(data, { status: 206, headers: {
+      'content-type': 'application/octet-stream', 'cache-control': 'no-store',
+      'content-range': `bytes ${a}-${a + data.length - 1}/${d.reader.size}`,
+    } });
+  } catch (e) {
+    return new Response(permissionHint(e).message, { status: e.code === 'PERMISSION' || e.code === 'EACCES' ? 403 : 500 });
+  }
+}
+
+function serveApp() {
+  protocol.handle('app', async (req) => {
+    const url = new URL(req.url);
+    if (url.host !== 'yorecover') return new Response('Not found', { status: 404 });
+    if (url.pathname.startsWith('/_disk/')) return serveDisk(req, url);
+    let rel = decodeURIComponent(url.pathname);
+    if (rel === '/' || rel === '') rel = '/index.html';
+    const full = path.normalize(path.join(WWW, rel));
+    if (full !== WWW && !full.startsWith(WWW + path.sep)) return new Response('Not found', { status: 404 });
+    try {
+      const data = await fsp.readFile(full);
+      return new Response(data, { headers: {
+        'content-type': MIME[path.extname(full).toLowerCase()] || 'application/octet-stream',
+        'content-security-policy': CSP,
+        'x-content-type-options': 'nosniff',
+      } });
+    } catch {
+      return new Response('Not found', { status: 404 });
+    }
+  });
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1180, height: 820, minWidth: 420, minHeight: 600,
+    title: 'YoRecover', backgroundColor: '#0e3b2e', show: false,
+    icon: path.join(WWW, 'icons', 'icon-512.png'),
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
+  });
+  win.once('ready-to-show', () => win.show());
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(ORIGIN + '/')) e.preventDefault(); });
+  win.on('closed', () => { win = null; });
+  win.loadURL(ORIGIN + '/index.html');
+}
+
+// Reading a raw drive on Windows needs administrator rights. If we are not elevated, ask Windows (the usual
+// "Do you want to allow this app" prompt) and start again with them. If it is declined we carry on, and the
+// app explains what to do when a drive is opened.
+function relaunchAsAdmin() {
+  if (process.platform !== 'win32' || process.argv.includes('--elevated')) return false;
+  const { execFileSync } = require('node:child_process');
+  try { execFileSync('fltmc', [], { stdio: 'ignore', windowsHide: true }); return false; } catch { /* not elevated */ }
+  const exe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+  const q = (v) => "'" + String(v).replace(/'/g, "''") + "'";
+  const script = `try { Start-Process -FilePath ${q(exe)} -ArgumentList '--elevated' -Verb RunAs -ErrorAction Stop; exit 0 } catch { exit 1 }`;
+  try {
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { stdio: 'ignore', windowsHide: true, timeout: 120000 });
+    return true;
+  } catch { return false; }
+}
+
+if (relaunchAsAdmin()) {
+  app.exit(0);
+} else if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  app.whenReady().then(() => {
+    session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+    Menu.setApplicationMenu(null);
+    serveApp();
+    createWindow();
+  });
+  app.on('window-all-closed', async () => {
+    for (const d of disks.values()) await d.fh.close().catch(() => {});
+    app.quit();
+  });
+}
