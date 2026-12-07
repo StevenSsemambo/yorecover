@@ -8,6 +8,7 @@
 
 import { u16, u32, u64, eq, ascii, MB, dosDatetime, yieldUI, checkAbort, concat, safeComponent } from './util.js';
 import { NtfsVolume, NtfsError, parseNtfsBoot } from './ntfs.js';
+import { Ext4Error, parseExt4Super, openExt4 } from './ext4.js';
 
 export class FsError extends Error {}
 
@@ -608,6 +609,18 @@ async function makeNtfs(src, start, nb, note = '') {
   return vol;
 }
 
+async function extVolumeAt(src, start) {
+  try {
+    const v = await openExt4(src, start);
+    if (!v) return null;
+    await v.init();
+    return v;
+  } catch (e) {
+    if (e instanceof Ext4Error) return null;
+    throw e;
+  }
+}
+
 async function volumeAt(src, start) {
   const nb = parseNtfsBoot(await src.read(start, 512));
   if (nb) {
@@ -621,7 +634,7 @@ async function volumeAt(src, start) {
       if (b && b.bk * b.bps === dist) { bpb = b; note = BACKUP_NOTE; break; }
     }
   }
-  if (!bpb) return null;
+  if (!bpb) return await extVolumeAt(src, start);
   try { return await makeVolume(src, start, bpb, note); } catch (e) { if (e instanceof FsError) return null; throw e; }
 }
 
@@ -699,13 +712,17 @@ async function scoreStart(src, s, bpb) {
 }
 
 async function scanVolumes(src, scanBytes, onProgress, signal) {
-  const cands = [], ntfsCands = [];
+  const cands = [], ntfsCands = [], extCands = [];
   const end = Math.min(src.size, scanBytes);
   const CH = 8 * MB;
   for (let pos = 0; pos < end; pos += CH) {
     checkAbort(signal);
     const data = await src.read(pos, Math.min(CH, end - pos));
     for (let i = 0; i + 512 <= data.length; i += 512) {
+      if (i + 1082 <= data.length && data[i + 1080] === 0x53 && data[i + 1081] === 0xEF) {     // ext superblock magic 0xEF53
+        const sbx = parseExt4Super(data.subarray(i + 1024, i + 2048));
+        if (sbx && sbx.groupNr === 0) extCands.push(pos + i);
+      }
       if (data[i + 510] === 0x55 && data[i + 511] === 0xAA) {
         const bpb = parseBoot(data.subarray(i, i + 512));
         if (bpb) cands.push([pos + i, bpb]);
@@ -740,6 +757,11 @@ async function scanVolumes(src, scanBytes, onProgress, signal) {
     try { vols.set(start, await makeVolume(src, start, bpb, note)); } catch (e) { if (!(e instanceof FsError)) throw e; }
   }
   await addNtfsVolumes(src, ntfsCands, vols);
+  for (const start of extCands) {
+    if (vols.has(start)) continue;
+    const v = await extVolumeAt(src, start);
+    if (v) vols.set(start, v);
+  }
   return [...vols.values()];
 }
 
@@ -761,7 +783,7 @@ async function addNtfsVolumes(src, cands, vols) {
   }
 }
 
-/** Locate FAT/exFAT/NTFS volumes. Tries the partition table / boot sector first; if that
+/** Locate FAT/exFAT/NTFS/ext2-3-4 volumes. Tries the partition table / boot sector first; if that
  *  finds nothing (or forceScan), scans the first `scanMb` MB for boot sectors, which
  *  survives a wiped partition table. */
 export async function findVolumes(src, { scanMb = 512, forceScan = false, onProgress, signal } = {}) {

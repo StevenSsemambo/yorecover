@@ -117,12 +117,19 @@ export async function analyzeImage(src, { volumes, map, signal } = {}) {
   const erased = pages.total ? pages.ones / pages.total : 0;
   const data = pages.total ? (pages.high + pages.low) / pages.total : 0;
   const encrypted = sigs.filter((s) => s.kind === 'bitlocker' || s.kind === 'luks');
-  const foreign = sigs.filter((s) => ['ext', 'hfs', 'apfs'].includes(s.kind));
+  const readable = new Set(volumes.map((v) => v.start));
+  const foreign = sigs.filter((s) => ['ext', 'hfs', 'apfs'].includes(s.kind) && !(s.kind === 'ext' && readable.has(s.start)));
   const unreadable = map ? map.unreadable : 0;
   const unreadablePart = map ? unreadable / src.size : 0;
 
   for (const v of volumes) {
     let t = `${v.kind} volume found. File names, folders and dates can be read, and deleted files can come back if their space has not been reused.`;
+    if (/^ext[234]$/.test(v.kind)) {
+      t = `${v.kind} (Linux) volume found. File names, folders and dates can be read. `;
+      t += v.kind === 'ext2'
+        ? 'This file system has no journal, so deleted files usually cannot get their names back; the content search can still find them.'
+        : 'Linux wipes a deleted file\u2019s record, so deleted files come back only from the journal, which keeps recent history. Older deletions, or space that has been reused, may need the content search.';
+    }
     if (v.kind === 'NTFS') t += ' Files emptied from the Recycle Bin can usually get their original names back.';
     add('good', t);
   }

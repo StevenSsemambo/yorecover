@@ -21,15 +21,18 @@ Built so nobody has to pay just to get their own files back.
 |---|---|
 | Disk says "please format", folders still there | Everything, with original names, folders and dates |
 | Files were deleted | Deleted files, saved under `_deleted/` |
+| Linux disk or Android SD card (ext2, ext3, ext4) | Live files with names, folders and dates; deleted files with names and folders, brought back from the file system's journal; space that was reused is flagged |
 | Windows NTFS disk (laptop, external hard drive) | Live and deleted files with names, folders and dates, read from the file table; fragmented files put back together; deleted files whose space was reused are flagged |
 | Deleted from the Recycle Bin, even after emptying it | Files come back under `Recycle Bin/` with their **original name and folder** (read from the bin's own index records, which usually survive), plus when they were deleted |
 | Partition table destroyed | Found by scanning for the volume |
-| Boot sector destroyed | Recovered through the backup boot sector (FAT32, exFAT, NTFS) |
+| Boot sector destroyed | Recovered through the backup boot sector (FAT32, exFAT, NTFS) or backup superblock (ext) |
 | FAT table wiped | Files stored in one piece; fragmented ones are flagged "Check that it opens" |
 | Quick-formatted (root folder wiped) | Files inside sub-folders with their names, under `_lost/` |
 | File system gone completely | Found by content, with generated names: photos (JPG, PNG, GIF, BMP, WebP), videos and phone media (MP4, MOV, 3GP, M4A, HEIC), voice notes and audio (Opus/OGG, WAV), PDFs, Word/Excel/PowerPoint (new and old DOC/XLS/PPT), MP3 and AMR audio, MKV/WebM video, camera RAW photos (CR2, NEF, ARW, DNG, TIFF), ZIP, 7-Zip and RAR archives, and SQLite databases (WhatsApp, contacts, SMS) |
 
-File systems: FAT12, FAT16, FAT32, exFAT and NTFS. Overwritten data cannot be recovered by any software.
+File systems: FAT12, FAT16, FAT32, exFAT, NTFS and ext2/3/4. Overwritten data cannot be recovered by any software.
+
+ext notes: Linux erases a deleted file's record, so deleted files come back from the journal, which only keeps recent history. A disk with no journal (ext2) or an old deletion may give back fewer files; the content search covers the rest. Encrypted or compressed ext files are listed but marked "not supported yet", and the meta_bg layout is not read yet.
 
 NTFS notes: files compressed or encrypted by Windows (EFS, BitLocker) are listed but marked "not supported yet", because saving their raw bytes would produce unusable files. Alternate data streams are ignored. If the main file table is damaged, its backup copy is used.
 
@@ -68,7 +71,7 @@ The build command matters: it gives every release its own offline cache, so peop
 
 ```bash
 npm start            # http://localhost:8080 (applies the same headers as Netlify)
-npm test             # engine, formats, NTFS, advisor, integrity checks, ZIP writer and offline-cache checks (Node 18+, no dependencies)
+npm test             # engine, formats, NTFS, ext4, advisor, integrity checks, ZIP writer and offline-cache checks (Node 18+, no dependencies)
 (cd native/yoimage && go test ./...)   # the imager (Go 1.21+)
 node --test desktop/test/desktop.test.js   # the desktop app's drive and file-writing code
 (cd desktop && npm install && npm run e2e)   # runs the real desktop app on a loop device (Linux, root, xvfb)
@@ -91,6 +94,7 @@ public/            the app (this folder is what gets deployed)
     carve.js         content search for 17 file families
     fatfs.js         FAT12/16/32 and exFAT reader, volume discovery
     ntfs.js          NTFS reader: file table, deleted files, Recycle Bin
+    ext4.js          ext2/3/4 reader: extents, block maps, inline data, deleted files via the journal
     validate.js      integrity checks (the CRCs the formats carry)
     sha256.js        streaming SHA-256
     tasks.js         the jobs the worker runs (also used directly in tests)
@@ -126,6 +130,6 @@ Code: MIT (see `LICENSE`). Fonts: Atkinson Hyperlegible Next and Chakra Petch, b
 
 1. ~~NTFS reader and Recycle Bin recovery~~ (done). Still to do for NTFS: compressed files (LZNT1), the USN journal, shadow copies.
 2. ~~Native imager with bad-sector retries and a map~~ (done: YoImage). Still to do: test on real failing hardware and on Windows and Mac; read-only "hardware mode" guidance for drives that click.
-3. ~~Recovery Advisor~~ (done). Still to do: ext4, APFS and HFS+ readers, so those disks get file names too.
+3. ~~Recovery Advisor~~ (done). ext2/3/4 reader: done, tested on images made and deleted by the Linux kernel. Still to do: APFS and HFS+ readers, so those disks get file names too.
 4. Fragment-aware carving and an on-device AI fragment classifier, adopted only if public benchmarks show it helps.
 5. Public benchmark images and results against other recovery tools.

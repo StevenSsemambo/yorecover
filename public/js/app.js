@@ -46,6 +46,8 @@ const PHASE = {
   volumes: 'Searching the disk for a file system',
   folders: 'Looking for lost folders',
   ntfs: 'Reading the NTFS file table',
+  ext4: 'Reading the Linux folders',
+  ext4journal: 'Reading the Linux journal for deleted files',
   scan: 'Scanning the disk for photos and documents',
   check: 'Checking what was found',
   hash: 'Fingerprinting the disk copy',
