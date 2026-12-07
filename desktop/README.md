@@ -5,7 +5,9 @@ The same app as the website, as a program for Windows and Linux. The difference:
 
 ## For people using it
 
-**Windows**: run `YoRecover-1.0.0-portable.exe`. Windows asks "Do you want to allow this app to make changes?" Choose Yes: reading a
+**Windows, installer**: run `YoRecover-Setup-1.0.0.exe`. It installs YoRecover with a Start menu and desktop shortcut, and you can remove it later from Windows Settings, Apps.
+
+**Windows, no install**: run `YoRecover-1.0.0-portable.exe`. Windows asks "Do you want to allow this app to make changes?" Choose Yes: reading a
 drive directly needs administrator rights, and nothing is changed on the drive. No install is needed, and it can run from a flash disk
 (not the one being recovered).
 Windows SmartScreen may say "Windows protected your PC" because the file is not signed with a paid certificate. Choose More info, then Run anyway.
@@ -29,7 +31,7 @@ npm install
 npm start             # run from source
 npm test              # unit tests (drive lists, sector-aligned reads, bad sectors, safe writer)
 npm run e2e           # runs the real app on a loop device (Linux, root, xvfb, playwright)
-npm run dist:win      # dist/YoRecover-<version>-portable.exe   (works from Linux too)
+npm run dist:win      # dist/YoRecover-Setup-<version>.exe and dist/YoRecover-<version>-portable.exe   (works from Linux too)
 npm run dist:linux    # dist/YoRecover-<version>-x86_64.AppImage
 ```
 

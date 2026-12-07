@@ -41,6 +41,12 @@
     "win": {
       "target": [
         {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
           "target": "portable",
           "arch": [
             "x64"
@@ -61,6 +67,16 @@
     "publish": null,
     "portable": {
       "artifactName": "YoRecover-${version}-portable.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "YoRecover",
+      "artifactName": "YoRecover-Setup-${version}.${ext}",
+      "uninstallDisplayName": "YoRecover"
     }
   },
   "desktopName": "yorecover.desktop"
