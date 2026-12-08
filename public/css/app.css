@@ -549,3 +549,8 @@ html.no-splash .splash { display: none; }
 .adv { margin-top: .7rem; }
 .adv > summary { cursor: pointer; font-weight: 600; color: var(--link); padding: .3rem 0; }
 .adv > summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; border-radius: 3px; }
+
+.sorter { display: inline-flex; align-items: center; gap: .5rem; }
+.sorter select { font: inherit; padding: .45rem .6rem; border-radius: .3rem; border: 1px solid currentColor; background: transparent; color: inherit; }
+.sorter option { color: #111; }
+.mod-kind { display: block; font-size: .8em; opacity: .75; }

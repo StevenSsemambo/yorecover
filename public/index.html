@@ -247,6 +247,16 @@ yoimage /dev/sdX flash.img --hash      (Linux and Mac; on Windows use a number o
             <button class="tab" type="button" data-f="deleted" aria-pressed="false">Deleted <span class="n">0</span></button>
             <button class="tab" type="button" data-f="recycle" aria-pressed="false" id="tab-recycle" hidden>Recycle Bin <span class="n">0</span></button>
           </div>
+          <label class="sorter">
+            <span>Sort by</span>
+            <select id="sort">
+              <option value="found">Order found</option>
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="name">Name A to Z</option>
+              <option value="size">Largest first</option>
+            </select>
+          </label>
           <label class="search">
             <span class="vh">Search by name</span>
             <input id="q" type="search" placeholder="Search by name" autocomplete="off">
@@ -281,7 +291,7 @@ yoimage /dev/sdX flash.img --hash      (Linux and Mac; on Windows use a number o
                 <th class="col-thumb" scope="col"><span class="vh">Preview</span></th>
                 <th class="col-name" scope="col">Name</th>
                 <th class="col-size" scope="col">Size</th>
-                <th class="col-mod" scope="col">Modified</th>
+                <th class="col-mod" scope="col">Date</th>
                 <th class="col-cond" scope="col">Condition</th>
               </tr>
             </thead>

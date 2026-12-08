@@ -7,6 +7,7 @@ import {
   caps, FolderSink, ZipSink, SingleSink, openZipTarget, openSingleTarget, TooBigForMemory, csvEscape,
 } from './sinks.js';
 import { D, desktopTarget, pickDesktopFolder } from './desktop.js';
+import { sortItems, itemDate } from './sort.js';
 
 if (D) document.body.classList.add('is-desktop');
 
@@ -57,7 +58,7 @@ const state = {
   disk: null, copy: null, focus: null,   // desktop only: the drive or copy being read, and the copy just made
   file: null, src: null, volumes: [],
   items: [], keys: new Set(), startOffsets: new Set(), carveCounts: {}, dupes: 0,
-  selected: new Set(), filter: 'all', q: '', shown: PAGE, filtered: [],
+  selected: new Set(), filter: 'all', sort: 'found', q: '', shown: PAGE, filtered: [], busyBase: '',
   busy: false, ctrl: null, job: null, carved: false, deep: false, saving: false, scanFrac: 0,
   gen: 0, imageHash: null, map: null,
 };
@@ -71,6 +72,7 @@ const extOf = (name) => {
 };
 const catOf = (ext) => (PHOTO.has(ext) ? 'photos' : MEDIA.has(ext) ? 'media' : DOCS.has(ext) ? 'docs' : 'other');
 const fmtDate = (d) => (d ? d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '');
+const fmtDateTime = (d) => d.toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 function friendly(e) {
   if (e && (e.name === 'NotReadableError' || e.name === 'NotFoundError')) {
@@ -202,11 +204,15 @@ function scheduleRender() {
   renderTimer = setTimeout(render, state.busy ? 250 : 0);
 }
 
+// A Recycle Bin file: one whose original name was restored from the bin's index, or any file still sitting in the
+// bin's folder (its index record may be gone, so it keeps a name like $R1A2B3C.docx).
+const inBin = (it) => !!(it.ent && (it.ent.recycle || /^\$recycle\.bin\//i.test(it.ent.path)));
+
 function visible(it) {
   switch (state.filter) {
     case 'photos': case 'docs': case 'media': case 'other': if (it.cat !== state.filter) return false; break;
     case 'deleted': if (!it.deleted) return false; break;
-    case 'recycle': if (!(it.ent && it.ent.recycle)) return false; break;
+    case 'recycle': if (!inBin(it)) return false; break;
     default: break;
   }
   if (state.q) {
@@ -240,7 +246,12 @@ function rowFor(it) {
   name.append(el('span', `cond cond-inline cond-${COND_CLASS[it.cond]}`, COND_LABEL[it.cond]));
 
   const size = el('td', 'col-size', E.formatBytes(it.size));
-  const mod = el('td', 'col-mod', fmtDate(it.mtime));
+  const mod = el('td', 'col-mod');
+  const when = itemDate(it);
+  if (when) {
+    mod.append(el('span', null, fmtDateTime(when.date)));
+    if (when.kind === 'deleted') mod.append(el('span', 'mod-kind', 'deleted'));
+  }
   const cond = el('td', 'col-cond');
   cond.append(el('span', `cond cond-${COND_CLASS[it.cond]}`, COND_LABEL[it.cond]));
   cond.append(el('span', 'hl'));
@@ -391,14 +402,15 @@ async function pumpChecks() {
 function render() {
   renderTimer = 0;
   const counts = { all: 0, photos: 0, docs: 0, media: 0, other: 0, deleted: 0, recycle: 0 };
-  for (const it of state.items) { counts.all++; counts[it.cat]++; if (it.deleted) counts.deleted++; if (it.ent && it.ent.recycle) counts.recycle++; }
+  for (const it of state.items) { counts.all++; counts[it.cat]++; if (it.deleted) counts.deleted++; if (inBin(it)) counts.recycle++; }
   $('#tab-recycle').hidden = !(counts.recycle || state.focus === 'bin');
   for (const b of document.querySelectorAll('#tabs .tab')) {
     b.querySelector('.n').textContent = counts[b.dataset.f];
     b.setAttribute('aria-pressed', String(b.dataset.f === state.filter));
   }
 
-  const list = state.items.filter(visible);
+  if (state.busy && state.busyBase) paintBusy();
+  const list = sortItems(state.items.filter(visible), state.sort);
   state.filtered = list;
   const n = Math.min(list.length, state.shown);
   const frag = document.createDocumentFragment();
@@ -475,6 +487,11 @@ $('#tabs').addEventListener('click', (e) => {
   state.shown = PAGE;
   render();
 });
+$('#sort').addEventListener('change', (e) => {
+  state.sort = e.target.value;
+  state.shown = PAGE;
+  render();
+});
 $('#q').addEventListener('input', (e) => {
   state.q = e.target.value.trim().toLowerCase();
   state.shown = PAGE;
@@ -496,10 +513,21 @@ function setBusy(on) {
   updateSelectionUI();
 }
 
-function onProgress({ phase, done, total }) {
+// The progress line is "what it is doing: 40%" plus, once anything is found, "1,234 files found so far".
+function paintBusy() {
+  const n = state.items.length;
+  $('#busy-text').textContent = state.busyBase + (n ? ` \u00b7 ${n.toLocaleString()} ${n === 1 ? 'file' : 'files'} found so far` : '');
+}
+
+function onProgress({ phase, done, total, pass }) {
   const pct = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
   $('#prog').value = pct;
-  $('#busy-text').textContent = `${PHASE[phase] || 'Working'}: ${pct}%`;
+  // Reading an NTFS drive makes two passes over its file list; say which, or the bar looks like it restarted.
+  const label = phase === 'ntfs' && pass === 2 ? 'Finding your files on the drive (step 2 of 2)'
+    : phase === 'ntfs' && pass === 1 ? 'Reading the list of files on the drive (step 1 of 2)'
+    : PHASE[phase] || 'Working';
+  state.busyBase = `${label}: ${pct}%`;
+  paintBusy();
   if (phase === 'scan') { state.scanFrac = total ? done / total : 0; scheduleMap(); }
 }
 
@@ -550,7 +578,8 @@ async function jobFileSystem(signal) {
   let n = 0;
   for (let vi = 0; vi < state.volumes.length; vi++) {
     const vol = state.volumes[vi];
-    $('#busy-text').textContent = `Reading ${vol.kind} volume ${vi + 1}`;
+    state.busyBase = `Reading ${vol.kind} volume ${vi + 1}`;
+    paintBusy();
     await vol.loadFat();
     for await (const ent of vol.walk({ includeDeleted: true, deep: state.deep, onProgress, signal })) {
       if (ent.isDir) continue;
@@ -671,6 +700,8 @@ async function openFile(file, disk, opts = {}) {
   state.focus = opts.focus || null;
   setStep(2);
   if (state.focus === 'bin') state.filter = 'recycle';          // results open on the Recycle Bin tab
+  state.sort = state.focus === 'bin' ? 'newest' : 'found';        // most recently deleted first
+  $('#sort').value = state.sort;
   $('#bad-note').hidden = true;
   $('#btn-image').hidden = !(disk && disk.isDrive);
   $('#btn-usecopy').hidden = true;

@@ -295,7 +295,7 @@ export class NtfsVolume {
     return parseRecord(await this.readMft(off, this.recSize), num, this.recSize);
   }
 
-  async* records(onProgress, signal) {
+  async* records(onProgress, signal, pass = 1) {
     const per = Math.max(1, Math.floor((4 * MB) / this.recSize));
     const total = Math.floor(this.mftSize / this.recSize);
     for (let n = 0; n < total; n += per) {
@@ -306,7 +306,7 @@ export class NtfsVolume {
         const r = parseRecord(data.subarray(i * this.recSize, (i + 1) * this.recSize), n + i, this.recSize);
         if (r) yield r;
       }
-      if (onProgress) onProgress({ phase: 'ntfs', done: n + count, total });
+      if (onProgress) onProgress({ phase: 'ntfs', pass, done: n + count, total });
       await yieldUI();
     }
   }
@@ -367,7 +367,7 @@ export class NtfsVolume {
     // Pass 1: every folder, and the Recycle Bin's "$I" index files.
     const dirs = new Map(), iFiles = new Map();
     let recycleRoot = -1;
-    for await (const r of this.records(onProgress, signal)) {
+    for await (const r of this.records(onProgress, signal, 1)) {
       if (r.base !== 0 || (r.num < 16 && !r.isDir)) continue;   // system files; folders (like $Extend) are kept for paths
       const n = bestName(r.names);
       if (!n) continue;
@@ -412,7 +412,7 @@ export class NtfsVolume {
     };
 
     // Pass 2: the files.
-    for await (const r of this.records(onProgress, signal)) {
+    for await (const r of this.records(onProgress, signal, 2)) {
       if (r.base !== 0 || r.num < 16 || r.isDir) continue;
       if (!r.inUse && !includeDeleted) continue;
       const n = bestName(r.names);
