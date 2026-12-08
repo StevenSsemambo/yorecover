@@ -466,6 +466,7 @@ dialog::backdrop { background: rgba(5, 20, 14, .65); }
 .vol-info .vol-flag { color: var(--coral); opacity: 1; font-weight: 600; }
 .vol-info .vol-note { opacity: .75; }
 .vol-row.is-bad { background: rgba(240, 138, 108, .1); }
+.disk-warn { margin: 0; padding: .6rem 1rem; font-size: .9rem; color: var(--coral); border-top: 1px solid rgba(255, 255, 255, .14); overflow-wrap: anywhere; }
 .vol-whole { background: rgba(0, 0, 0, .1); }
 .vol-whole .vol-info strong { font-size: .98rem; }
 

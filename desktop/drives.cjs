@@ -52,6 +52,8 @@ function normalizeLinux(json, { allowLoop = false } = {}) {
 /** Output of the PowerShell script in WINDOWS_SCRIPT. */
 function normalizeWindows(json, { systemDrive = 'C:' } = {}) {
   const out = [];
+  const bad = asArray(json).find((d) => d && d.ScriptError);
+  if (bad) throw Object.assign(new Error('Windows could not list the drives: ' + String(bad.ScriptError).replace(/\s+/g, ' ').trim().slice(0, 400)), { code: 'LISTING' });
   for (const d of asArray(json)) {
     const size = num(d.Size);
     const id = String(d.DeviceID || '');
@@ -81,6 +83,7 @@ function normalizeWindows(json, { systemDrive = 'C:' } = {}) {
       system: letters.includes(String(systemDrive).toUpperCase()),
       mountpoints: letters,
       partitions,
+      ...(d.PartError ? { partitionsError: String(d.PartError).replace(/\s+/g, ' ').trim().slice(0, 300) } : {}),
     });
   }
   return sortDrives(out);
@@ -116,28 +119,56 @@ function sortDrives(list) {
 
 const WINDOWS_SCRIPT = `
 $ErrorActionPreference = 'Stop'
-$out = foreach ($d in Get-CimInstance Win32_DiskDrive) {
-  $letters = @(); $parts = @()
-  foreach ($p in (Get-CimAssociatedInstance -InputObject $d -ResultClassName Win32_DiskPartition)) {
-    $l = Get-CimAssociatedInstance -InputObject $p -ResultClassName Win32_LogicalDisk | Select-Object -First 1
-    if ($l) { $letters += $l.DeviceID }
-    $parts += [pscustomobject]@{
-      Index = $p.Index; Start = [string]$p.StartingOffset; Size = [string]$p.Size
-      Letter = $l.DeviceID; Label = $l.VolumeName; FS = $l.FileSystem; Free = [string]$l.FreeSpace
+try {
+  $disks = @(Get-CimInstance Win32_DiskDrive)
+  $partErr = ''
+  $parts = @(); $logs = @(); $links = @()
+  try {
+    $parts = @(Get-CimInstance Win32_DiskPartition)
+    $logs = @(Get-CimInstance Win32_LogicalDisk)
+    $links = @(Get-CimInstance Win32_LogicalDiskToPartition)
+  } catch { $partErr = [string]$_.Exception.Message }
+  $letterOf = @{}
+  foreach ($k in $links) { $letterOf[[string]$k.Antecedent.DeviceID] = [string]$k.Dependent.DeviceID }
+  $logOf = @{}
+  foreach ($l in $logs) { $logOf[[string]$l.DeviceID] = $l }
+  $out = @()
+  foreach ($d in $disks) {
+    $mine = @(); $letters = @()
+    foreach ($p in $parts) {
+      if ([string]$p.DiskIndex -ne [string]$d.Index) { continue }
+      $letter = $letterOf[[string]$p.DeviceID]
+      $label = $null; $fs = $null; $free = ''
+      if ($letter) {
+        $letters += $letter
+        $l = $logOf[$letter]
+        if ($l) { $label = $l.VolumeName; $fs = $l.FileSystem; $free = [string]$l.FreeSpace }
+      }
+      $mine += [pscustomobject]@{ Index = $p.Index; Start = [string]$p.StartingOffset; Size = [string]$p.Size; Letter = $letter; Label = $label; FS = $fs; Free = $free }
+    }
+    $out += [pscustomobject]@{
+      DeviceID = $d.DeviceID; Model = $d.Model; Size = [string]$d.Size; BytesPerSector = $d.BytesPerSector;
+      MediaType = $d.MediaType; InterfaceType = $d.InterfaceType; PNPDeviceID = $d.PNPDeviceID;
+      Letters = @($letters); Partitions = @($mine); PartError = $partErr
     }
   }
-  [pscustomobject]@{
-    DeviceID = $d.DeviceID; Model = $d.Model; Size = [string]$d.Size; BytesPerSector = $d.BytesPerSector
-    MediaType = $d.MediaType; InterfaceType = $d.InterfaceType; PNPDeviceID = $d.PNPDeviceID; Letters = @($letters); Partitions = @($parts)
-  }
+  ConvertTo-Json -InputObject @($out) -Depth 5 -Compress
+} catch {
+  ConvertTo-Json -InputObject @([pscustomobject]@{ ScriptError = ([string]$_.Exception.Message + ' ' + [string]$_.InvocationInfo.PositionMessage) }) -Compress
 }
-ConvertTo-Json -InputObject @($out) -Depth 4 -Compress
 `;
 
 function run(cmd, args, timeout = 20000) {
   return new Promise((resolve, reject) => {
     execFile(cmd, args, { timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
-      if (err) { err.stderr = stderr; reject(err); } else resolve(stdout);
+      if (err) {
+        // The default message repeats the whole command line. Say what happened instead.
+        const detail = String(stderr || '').replace(/#< CLIXML[\s\S]*$/, '').replace(/\s+/g, ' ').trim().slice(0, 400);
+        const why = err.killed ? 'it took too long' : err.code === 'ENOENT' ? 'it was not found' : err.code != null ? `exit code ${err.code}` : 'it failed';
+        const e = new Error(`${cmd} did not finish (${why})` + (detail ? ': ' + detail : ''));
+        e.code = err.code; e.stderr = stderr;
+        reject(e);
+      } else resolve(stdout);
     });
   });
 }

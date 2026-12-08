@@ -340,3 +340,29 @@ test('scanning one drive letter: a real NTFS image placed inside a bigger disk i
     assert.equal(slice.badSectors, 0);
   } finally { await fh.close(); }
 });
+
+test('windows: a script failure comes back as a short readable error, not the whole command line', () => {
+  assert.throws(
+    () => normalizeWindows([{ ScriptError: 'Access is denied.\r\n   at line:3 char:5' }]),
+    (e) => e.code === 'LISTING' && /^Windows could not list the drives: Access is denied\. at line:3 char:5$/.test(e.message),
+  );
+});
+
+test('windows: if only the drive letters failed, the disks are still listed, with the reason', () => {
+  const [d] = normalizeWindows([{ DeviceID: '\\\\.\\PHYSICALDRIVE1', Model: 'USB Flash', Size: '1000000000', BytesPerSector: 512, InterfaceType: 'USB', Letters: [], Partitions: [], PartError: 'Invalid class   "Win32_LogicalDiskToPartition"' }]);
+  assert.equal(d.name, 'USB Flash');
+  assert.deepEqual(d.partitions, []);
+  assert.equal(d.partitionsError, 'Invalid class "Win32_LogicalDiskToPartition"');
+  const [ok] = normalizeWindows([{ DeviceID: '\\\\.\\PHYSICALDRIVE1', Size: '1000000000', Letters: [], Partitions: [], PartError: '' }]);
+  assert.equal('partitionsError' in ok, false, 'no error field when nothing went wrong');
+});
+
+test('the PowerShell text is self-consistent and uses no double quotes (they break Windows command lines)', () => {
+  const { WINDOWS_SCRIPT, PHONES_SCRIPT } = require('../drives.cjs');
+  for (const src of [WINDOWS_SCRIPT, PHONES_SCRIPT]) {
+    assert.equal(src.includes('"'), false);
+    for (const [a, b] of [['{', '}'], ['(', ')'], ['[', ']']]) assert.equal(src.split(a).length, src.split(b).length, a + b);
+    assert.equal((src.match(/'/g) || []).length % 2, 0, 'single quotes pair up');
+  }
+  assert.equal(WINDOWS_SCRIPT.includes('Select-Object -First'), false, 'the piped -First that was the suspect is gone');
+});

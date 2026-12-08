@@ -767,6 +767,7 @@ async function refreshDrives() {
     title.append(el('strong', null, d.name), el('span', null, diskKind(d)));
     head.append(title);
     card.append(head);
+    if (d.partitionsError) card.append(el('p', 'disk-warn', 'The drive letters on this disk could not be read, so it can only be scanned as a whole disk. (' + d.partitionsError + ')'));
     const vols = (d.partitions || []).filter(pickable);
     for (const p of vols) card.append(volRow(p, 'Scan ' + (isLetter(p.letter) ? p.letter : 'this drive'), () => openDrive(d, p, 'drives')));
     const whole = el('div', 'vol-row vol-whole');
