@@ -736,7 +736,7 @@ function volName(p) {
 const pickable = (p) => isLetter(p.letter) || !!p.letter || p.size >= GB;
 
 /** Windows shows a drive letter for a flash disk it cannot read, but with no file system name. That is the "format disk" case. */
-const looksDamaged = (p) => isLetter(p.letter) && !p.fs;
+const looksDamaged = (p) => isLetter(p.letter) && !p.fs && !p.fsUnknown;   // fsUnknown: Windows was too slow to say, so do not guess
 
 function volSub(p) {
   const bits = [E.formatBytes(p.size)];
@@ -763,13 +763,31 @@ function volRow(p, label, onScan, note) {
   return li;
 }
 
+// Shows a spinner, the message and the seconds waited, so a slow Windows lookup never looks frozen.
+// Returns a function that clears it.
+function showBusy(node, text) {
+  const spin = el('span', 'spinner');
+  spin.setAttribute('aria-hidden', 'true');
+  const label = el('span', null, text);
+  const secs = el('span', 'busy-secs');
+  node.replaceChildren(spin, label, secs);
+  const t0 = Date.now();
+  const tick = setInterval(() => {
+    const n = Math.floor((Date.now() - t0) / 1000);
+    secs.textContent = n >= 3 ? ` (${n}s)` : '';
+    if (n === 8) label.textContent = text + '. Windows can be slow the first time, please wait';
+  }, 500);
+  return () => { clearInterval(tick); node.replaceChildren(); };
+}
+
 async function loadDrives(msg) {
-  msg.textContent = 'Looking for drives';
+  const stop = showBusy(msg, 'Looking for drives');
   try {
     const drives = await D.listDrives();
-    msg.textContent = '';
+    stop();
     return drives;
   } catch (e) {
+    stop();
     msg.textContent = e.code === 'UNSUPPORTED' ? e.message : 'The drives could not be listed' + (e.message ? ': ' + e.message : '.');
     return null;
   }
@@ -827,10 +845,11 @@ async function refreshBin() {
 
 async function refreshPhone() {
   const out = $('#phone-seen');
-  out.textContent = D.platform === 'win32' ? 'Looking for a connected phone' : 'Phones are not detected on this system, but the options below still apply.';
-  if (D.platform !== 'win32') return;
+  if (D.platform !== 'win32') { out.textContent = 'Phones are not detected on this system, but the options below still apply.'; return; }
+  const stop = showBusy(out, 'Looking for a connected phone');
   let phones = [];
   try { phones = await D.listPhones(); } catch { /* best effort */ }
+  stop();
   out.textContent = phones.length
     ? `Your computer can see: ${phones.map((p) => p.name).join(', ')}. It is connected as a media device, not as a drive, so it cannot be scanned like one. See the options below.`
     : 'No phone was detected. If you expected one, unlock it, use a cable that carries data (not a charge-only cable), and choose Allow or File transfer on the phone.';

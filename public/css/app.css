@@ -192,6 +192,10 @@ a { color: var(--link); }
 .empty-state { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; min-height: 11.5rem; padding-right: 2rem; }
 .drive-title { margin: 0; font-size: clamp(1.3rem, 3vw, 1.75rem); font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
 .drive-hint { margin: .4rem 0 0; max-width: 52ch; color: #cfe0d6; }
+.spinner { display: inline-block; width: 1em; height: 1em; margin-right: .6em; vertical-align: -.15em; border: .15em solid rgba(244, 246, 241, .25); border-top-color: var(--pad); border-radius: 50%; animation: sm-spin .8s linear infinite; }
+.busy-secs { opacity: .75; }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+@keyframes sm-spin { to { transform: rotate(360deg); } }
 .drive-actions { margin-top: 1.25rem; }
 
 .loaded-state { display: grid; gap: .9rem; padding-right: 1.5rem; }

@@ -317,6 +317,21 @@ test('the PowerShell text is self-consistent and uses no double quotes (they bre
   assert.equal(WINDOWS_SCRIPT.includes('Select-Object -First'), false, 'the piped -First that was the suspect is gone');
 });
 
+test('windows listing: every WMI query has its own time limit, so one stuck drive cannot hang the whole list', () => {
+  const { WINDOWS_SCRIPT } = require('../drives.cjs');
+  const queries = WINDOWS_SCRIPT.match(/Get-CimInstance [^)]*\)/g) || [];
+  assert.equal(queries.length, 4);
+  for (const q of queries) assert.match(q, /-OperationTimeoutSec \d+/, q);
+});
+
+test('windows listing: if the volume labels could not be read, partitions are marked unknown, not damaged', () => {
+  const base = { DeviceID: '\\\\.\\PHYSICALDRIVE1', Size: '8000000000', Letters: ['E:'], Partitions: [{ Index: 0, Start: '1048576', Size: '7000000000', Letter: 'E:', Label: null, FS: null, Free: '' }] };
+  const [slow] = normalizeWindows([{ ...base, LabelError: 'Operation timed out' }]);
+  assert.equal(slow.partitions[0].fsUnknown, true);
+  const [fine] = normalizeWindows([{ ...base, LabelError: '' }]);
+  assert.equal('fsUnknown' in fine.partitions[0], false);
+});
+
 // -- packaging -----------------------------------------------------------------------------------------
 
 // The installed app crashed on launch with "Cannot find module './rescue.cjs'" because main.cjs required a file

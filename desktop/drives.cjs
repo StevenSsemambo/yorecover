@@ -71,6 +71,7 @@ function normalizeWindows(json, { systemDrive = 'C:' } = {}) {
         id: `${path}#${num(p.Index)}`, letter, label: String(p.Label || '').trim(), fs: String(p.FS || '').trim(),
         size: psize, start, devicePath: null, system: letter === String(systemDrive).toUpperCase(),
         free: p.Free == null || p.Free === '' ? null : num(p.Free),
+        ...(d.LabelError ? { fsUnknown: true } : {}),
       });
     }
     out.push({
@@ -120,14 +121,12 @@ function sortDrives(list) {
 const WINDOWS_SCRIPT = `
 $ErrorActionPreference = 'Stop'
 try {
-  $disks = @(Get-CimInstance Win32_DiskDrive)
-  $partErr = ''
+  $disks = @(Get-CimInstance Win32_DiskDrive -OperationTimeoutSec 20)
+  $partErr = ''; $labelErr = ''
   $parts = @(); $logs = @(); $links = @()
-  try {
-    $parts = @(Get-CimInstance Win32_DiskPartition)
-    $logs = @(Get-CimInstance Win32_LogicalDisk)
-    $links = @(Get-CimInstance Win32_LogicalDiskToPartition)
-  } catch { $partErr = [string]$_.Exception.Message }
+  try { $parts = @(Get-CimInstance Win32_DiskPartition -OperationTimeoutSec 15) } catch { $partErr = [string]$_.Exception.Message }
+  try { $links = @(Get-CimInstance Win32_LogicalDiskToPartition -OperationTimeoutSec 15) } catch { if (-not $partErr) { $partErr = [string]$_.Exception.Message } }
+  try { $logs = @(Get-CimInstance Win32_LogicalDisk -OperationTimeoutSec 15) } catch { $labelErr = [string]$_.Exception.Message }
   $letterOf = @{}
   foreach ($k in $links) { $letterOf[[string]$k.Antecedent.DeviceID] = [string]$k.Dependent.DeviceID }
   $logOf = @{}
@@ -149,7 +148,7 @@ try {
     $out += [pscustomobject]@{
       DeviceID = $d.DeviceID; Model = $d.Model; Size = [string]$d.Size; BytesPerSector = $d.BytesPerSector;
       MediaType = $d.MediaType; InterfaceType = $d.InterfaceType; PNPDeviceID = $d.PNPDeviceID;
-      Letters = @($letters); Partitions = @($mine); PartError = $partErr
+      Letters = @($letters); Partitions = @($mine); PartError = $partErr; LabelError = $labelErr
     }
   }
   ConvertTo-Json -InputObject @($out) -Depth 5 -Compress
@@ -158,7 +157,7 @@ try {
 }
 `;
 
-function run(cmd, args, timeout = 20000) {
+function run(cmd, args, timeout = 70000) {
   return new Promise((resolve, reject) => {
     execFile(cmd, args, { timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) {
@@ -189,7 +188,7 @@ async function listDrives(platform = process.platform, env = process.env) {
 async function listPhones(platform = process.platform) {
   if (platform !== 'win32') return [];                 // best effort: only Windows tells us what is plugged in
   try {
-    const stdout = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', PHONES_SCRIPT], 15000);
+    const stdout = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', PHONES_SCRIPT], 30000);
     const text = stdout.trim().replace(/^\uFEFF/, '');
     return normalizePhones(text ? JSON.parse(text) : []);
   } catch { return []; }
