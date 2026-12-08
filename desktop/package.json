@@ -29,11 +29,7 @@
       "output": "dist"
     },
     "files": [
-      "main.cjs",
-      "preload.cjs",
-      "drives.cjs",
-      "rawdisk.cjs",
-      "writer.cjs",
+      "*.cjs",
       "www/**/*",
       "package.json"
     ],

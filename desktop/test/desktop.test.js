@@ -316,3 +316,30 @@ test('the PowerShell text is self-consistent and uses no double quotes (they bre
   }
   assert.equal(WINDOWS_SCRIPT.includes('Select-Object -First'), false, 'the piped -First that was the suspect is gone');
 });
+
+// -- packaging -----------------------------------------------------------------------------------------
+
+// The installed app crashed on launch with "Cannot find module './rescue.cjs'" because main.cjs required a file
+// that package.json's build.files did not list. Unpackaged runs (tests, e2e) cannot see that, so check it here.
+test('packaging: every file the app requires is included in the installer', () => {
+  const root = path.join(__dirname, '..');
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const patterns = pkg.build.files.filter((f) => !f.startsWith('!'));
+  const toRe = (g) => new RegExp('^' + g.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*\/\*/g, '.*').replace(/\*/g, '[^/]*') + '$');
+  const included = (rel) => patterns.some((g) => toRe(g).test(rel));
+
+  const entry = pkg.main;
+  const seen = new Set();
+  const queue = [entry, 'preload.cjs']; // preload is loaded by name from main.cjs, not required
+  while (queue.length) {
+    const rel = queue.pop();
+    if (seen.has(rel)) continue;
+    seen.add(rel);
+    assert.ok(included(rel), `${rel} is required by the app but is not in build.files, so the installed app would crash`);
+    const src = fs.readFileSync(path.join(root, rel), 'utf8');
+    for (const m of src.matchAll(/require\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/g)) {
+      queue.push(path.normalize(path.join(path.dirname(rel), m[1])));
+    }
+  }
+  assert.ok(seen.has('rescue.cjs'), 'the walk should have reached rescue.cjs');
+});
