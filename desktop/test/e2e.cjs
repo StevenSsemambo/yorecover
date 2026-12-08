@@ -46,15 +46,16 @@ const ok = (m) => console.log('  ok   ' + m);
     assert.equal(await page.isVisible('#how'), false);
     assert.equal(await page.isVisible('.web-only'), false);
 
-    // Loop devices are not "removable", so they only show with the box ticked.
-    await page.waitForFunction(() => document.querySelector('#drives-msg').textContent !== 'Looking for drives');
-    assert.equal(await page.locator('.drive-row').count(), 0);
-    assert.match(await page.textContent('#drives-msg'), /No USB drive/);
-    await page.check('#drives-internal');
-    await page.waitForSelector('.drive-row');
-    const row = page.locator('.drive-row', { hasText: 'Disk image' });
+    // The start screen asks what to recover from; a drive is then picked from the list, disk by disk.
+    await page.waitForSelector('#view-home:not([hidden])');
+    assert.equal(await page.locator('#view-home .card').count(), 4);
+    await page.click('[data-go=drives]');
+    await page.waitForSelector('.disk');
+    const disk = page.locator('.disk', { hasText: 'Disk image' });
+    assert.equal(await disk.count(), 1, 'the disk is listed (internal disks are shown, grouped, not hidden behind a box)');
+    const row = disk.locator('.vol-whole');       // a loop device has no partitions, so the whole-disk scan is its button
     assert.equal(await row.count(), 1);
-    ok('drive list shows removable drives first and hides the rest until asked');
+    ok('start screen, then the drive list with each disk grouped');
 
     await row.locator('button').click();
     await page.waitForSelector('#results:not([hidden])', { timeout: 60000 });

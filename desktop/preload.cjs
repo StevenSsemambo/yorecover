@@ -9,7 +9,8 @@ const call = (ch, ...a) => ipcRenderer.invoke(ch, ...a).then((r) => {
 contextBridge.exposeInMainWorld('yorecoverDesktop', {
   platform: process.platform,
   listDrives: () => call('drives:list'),
-  openDrive: (path) => call('drive:open', path),
+  listPhones: () => call('phones:list'),
+  openDrive: (path, partId) => call('drive:open', path, partId),
   bad: (id) => call('drive:bad', id),
   close: (id) => call('drive:close', id),
   openCopy: (token) => call('copy:open', token),

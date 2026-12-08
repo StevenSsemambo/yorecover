@@ -54,7 +54,7 @@ const PHASE = {
 };
 
 const state = {
-  disk: null, copy: null,   // desktop only: the drive or copy being read, and the copy just made
+  disk: null, copy: null, focus: null,   // desktop only: the drive or copy being read, and the copy just made
   file: null, src: null, volumes: [],
   items: [], keys: new Set(), startOffsets: new Set(), carveCounts: {}, dupes: 0,
   selected: new Set(), filter: 'all', q: '', shown: PAGE, filtered: [],
@@ -195,6 +195,7 @@ function visible(it) {
   switch (state.filter) {
     case 'photos': case 'docs': case 'media': case 'other': if (it.cat !== state.filter) return false; break;
     case 'deleted': if (!it.deleted) return false; break;
+    case 'recycle': if (!(it.ent && it.ent.recycle)) return false; break;
     default: break;
   }
   if (state.q) {
@@ -378,8 +379,9 @@ async function pumpChecks() {
 
 function render() {
   renderTimer = 0;
-  const counts = { all: 0, photos: 0, docs: 0, media: 0, other: 0, deleted: 0 };
-  for (const it of state.items) { counts.all++; counts[it.cat]++; if (it.deleted) counts.deleted++; }
+  const counts = { all: 0, photos: 0, docs: 0, media: 0, other: 0, deleted: 0, recycle: 0 };
+  for (const it of state.items) { counts.all++; counts[it.cat]++; if (it.deleted) counts.deleted++; if (it.ent && it.ent.recycle) counts.recycle++; }
+  $('#tab-recycle').hidden = !(counts.recycle || state.focus === 'bin');
   for (const b of document.querySelectorAll('#tabs .tab')) {
     b.querySelector('.n').textContent = counts[b.dataset.f];
     b.setAttribute('aria-pressed', String(b.dataset.f === state.filter));
@@ -394,7 +396,9 @@ function render() {
 
   const empty = $('#empty');
   empty.hidden = list.length > 0;
-  empty.textContent = state.items.length ? 'No files match this filter.' : (state.busy ? 'Looking for files.' : 'No files were found.');
+  empty.textContent = state.filter === 'recycle' && !state.busy
+    ? 'Nothing from the Recycle Bin was found on this drive. Choose All to see every file that was found.'
+    : state.items.length ? 'No files match this filter.' : (state.busy ? 'Looking for files.' : 'No files were found.');
   $('#more-rows').hidden = list.length <= n;
   updateSelectionUI();
 }
@@ -639,12 +643,14 @@ async function releaseDisk() {
 }
 
 /** `file` is a File from the browser, or (desktop app) { name, size, remote: url } for a drive being read directly. */
-async function openFile(file, disk) {
+async function openFile(file, disk, opts = {}) {
   if (state.ctrl) { state.ctrl.abort(); try { await state.job; } catch { /* already reported */ } }
   await releaseDisk();
   resetState();
   state.file = file;
   state.disk = disk || null;
+  state.focus = opts.focus || null;
+  if (state.focus === 'bin') state.filter = 'recycle';          // results open on the Recycle Bin tab
   $('#bad-note').hidden = true;
   $('#btn-image').hidden = !(disk && disk.isDrive);
   $('#btn-usecopy').hidden = true;
@@ -696,44 +702,134 @@ drive.addEventListener('drop', (e) => {
 
 // -- desktop: choosing a drive, and copying a failing one -------------------------------------------------------------
 
-function driveSub(d) {
-  const bits = [E.formatBytes(d.size), d.usb ? 'USB' : d.removable ? 'Removable' : 'Internal'];
-  if (d.mountpoints.length) bits.push(d.mountpoints.slice(0, 3).join(', '));
-  if (d.system) bits.push('the computer\u2019s own drive');
-  return bits.join(', ');
+const GB = 1024 ** 3;
+const isLetter = (v) => /^[A-Z]:$/.test(v || '');
+
+/** What a person calls this volume: "E: KINGSTON", "C: Windows", or the folder it is mounted at. */
+function volName(p) {
+  if (isLetter(p.letter)) return p.label ? `${p.letter} ${p.label}` : p.letter;
+  const base = (p.letter || '').split('/').filter(Boolean).pop();
+  return p.label || base || p.id.split('/').pop();
+}
+
+/** A hidden system partition (boot, recovery) is not something a person picks; the whole-disk scan still covers it. */
+const pickable = (p) => isLetter(p.letter) || !!p.letter || p.size >= GB;
+
+/** Windows shows a drive letter for a flash disk it cannot read, but with no file system name. That is the "format disk" case. */
+const looksDamaged = (p) => isLetter(p.letter) && !p.fs;
+
+function volSub(p) {
+  const bits = [E.formatBytes(p.size)];
+  if (p.fs) bits.push(p.fs.toUpperCase());
+  if (p.free != null && p.free > 0) bits.push(`${E.formatBytes(p.free)} free`);
+  return bits.join(' \u00b7 ');
+}
+
+function diskKind(d) {
+  const kind = d.usb ? 'USB' : d.removable ? 'Removable' : 'Internal';
+  return `${E.formatBytes(d.size)} \u00b7 ${kind}` + (d.system ? ' \u00b7 this computer\u2019s main drive' : '');
+}
+
+function volRow(p, label, onScan, note) {
+  const li = el('div', 'vol-row' + (looksDamaged(p) ? ' is-bad' : ''));
+  const info = el('div', 'vol-info');
+  info.append(el('strong', null, volName(p)), el('span', null, volSub(p)));
+  if (looksDamaged(p)) info.append(el('span', 'vol-flag', 'Windows cannot read this drive and asks to format it. This is the one to scan.'));
+  if (note) info.append(el('span', 'vol-note', note));
+  const b = el('button', 'btn btn-gold', label);
+  b.type = 'button';
+  b.addEventListener('click', onScan);
+  li.append(info, b);
+  return li;
+}
+
+async function loadDrives(msg) {
+  msg.textContent = 'Looking for drives';
+  try {
+    const drives = await D.listDrives();
+    msg.textContent = '';
+    return drives;
+  } catch (e) {
+    msg.textContent = e.code === 'UNSUPPORTED' ? e.message : 'The drives could not be listed' + (e.message ? ': ' + e.message : '.');
+    return null;
+  }
 }
 
 async function refreshDrives() {
-  const list = $('#drives-list'), msg = $('#drives-msg');
-  list.replaceChildren();
-  msg.textContent = 'Looking for drives';
-  let drives;
-  try { drives = await D.listDrives(); } catch (e) {
-    msg.textContent = e.code === 'UNSUPPORTED' ? e.message : 'The drives could not be listed' + (e.message ? ': ' + e.message : '.');
-    return;
+  const box = $('#disks'), msg = $('#drives-msg');
+  box.replaceChildren();
+  const drives = await loadDrives(msg);
+  if (!drives) return;
+  for (const d of drives) {
+    const card = el('section', 'disk');
+    const head = el('div', 'disk-head');
+    const title = el('div');
+    title.append(el('strong', null, d.name), el('span', null, diskKind(d)));
+    head.append(title);
+    card.append(head);
+    const vols = (d.partitions || []).filter(pickable);
+    for (const p of vols) card.append(volRow(p, 'Scan ' + (isLetter(p.letter) ? p.letter : 'this drive'), () => openDrive(d, p, 'drives')));
+    const whole = el('div', 'vol-row vol-whole');
+    const info = el('div', 'vol-info');
+    info.append(el('strong', null, vols.length ? 'Drive missing, or no letter?' : 'No drive letter was found'),
+      el('span', null, vols.length ? 'Scan the whole disk to find a lost or deleted partition and the files in it. Takes longer.' : 'Scan the whole disk to look for lost partitions and files anywhere on it.'));
+    const wb = el('button', 'btn ' + (vols.length ? 'btn-ghost-light' : 'btn-gold'), 'Scan the whole disk');
+    wb.type = 'button';
+    wb.addEventListener('click', () => openDrive(d, null, 'drives'));
+    whole.append(info, wb);
+    card.append(whole);
+    box.append(card);
   }
-  const showAll = $('#drives-internal').checked;
-  const shown = drives.filter((d) => showAll || d.removable);
-  for (const d of shown) {
-    const li = el('li', 'drive-row');
-    const info = el('div');
-    info.append(el('strong', null, d.name), el('span', null, driveSub(d)));
-    const b = el('button', 'btn btn-gold', 'Scan this drive');
-    b.type = 'button';
-    b.addEventListener('click', () => openDrive(d));
-    li.append(info, b);
-    list.append(li);
-  }
-  msg.textContent = shown.length ? '' : (showAll
-    ? 'No drives were found.'
-    : 'No USB drive or memory card was found. Plug it in and choose Refresh the list. If it is plugged in, tick the box below to show every drive.');
+  if (!drives.length) msg.textContent = 'No drives were found.';
 }
 
-async function openDrive(d) {
-  $('#drives-msg').textContent = 'Opening the drive';
+async function refreshBin() {
+  const box = $('#bin-drives'), msg = $('#bin-msg');
+  box.replaceChildren();
+  const drives = await loadDrives(msg);
+  if (!drives) return;
+  const rows = [];
+  for (const d of drives) for (const p of d.partitions || []) if (isLetter(p.letter) && /^ntfs$/i.test(p.fs)) rows.push({ d, p });
+  rows.sort((a, b) => Number(b.p.system) - Number(a.p.system) || a.p.letter.localeCompare(b.p.letter));
+  for (const { d, p } of rows) {
+    box.append(volRow(p, 'Look in the Recycle Bin', () => openDrive(d, p, 'bin'),
+      p.system ? 'Most likely: files deleted from the Desktop, Documents or Downloads were on this drive.' : `On ${d.name}`));
+  }
+  if (!rows.length) {
+    msg.textContent = D.platform === 'win32'
+      ? 'No Windows (NTFS) drives were found. The Recycle Bin is a Windows feature. For a USB drive or memory card, go back and choose A drive or memory card.'
+      : 'The Recycle Bin option is for Windows drives. On this computer, go back and choose A drive or memory card.';
+  } else {
+    msg.textContent = 'This reads the whole drive\u2019s file records, which takes a few minutes on a large drive.';
+  }
+}
+
+async function refreshPhone() {
+  const out = $('#phone-seen');
+  out.textContent = D.platform === 'win32' ? 'Looking for a connected phone' : 'Phones are not detected on this system, but the options below still apply.';
+  if (D.platform !== 'win32') return;
+  let phones = [];
+  try { phones = await D.listPhones(); } catch { /* best effort */ }
+  out.textContent = phones.length
+    ? `Your computer can see: ${phones.map((p) => p.name).join(', ')}. It is connected as a media device, not as a drive, so it cannot be scanned like one. See the options below.`
+    : 'No phone was detected. If you expected one, unlock it, use a cable that carries data (not a charge-only cable), and choose Allow or File transfer on the phone.';
+}
+
+const VIEWS = ['home', 'drives', 'bin', 'phone'];
+function showView(name) {
+  for (const v of VIEWS) $('#view-' + v).hidden = v !== name;
+  if (name === 'drives') refreshDrives();
+  if (name === 'bin') refreshBin();
+  if (name === 'phone') refreshPhone();
+}
+
+/** `part` is one drive letter (partition) of `d`, or null for the whole disk. `focus` is 'bin' when the Recycle Bin was asked for. */
+async function openDrive(d, part, focus) {
+  const msg = $(focus === 'bin' ? '#bin-msg' : '#drives-msg');
+  msg.textContent = 'Opening the drive';
   let disk;
-  try { disk = await D.openDrive(d.path); } catch (e) { $('#drives-msg').textContent = e.message || 'The drive could not be opened.'; return; }
-  await openFile({ name: d.name, size: disk.size, remote: disk.url }, { id: disk.id, isDrive: true });
+  try { disk = await D.openDrive(d.path, part ? part.id : undefined); } catch (e) { msg.textContent = e.message || 'The drive could not be opened.'; return; }
+  await openFile({ name: disk.name, size: disk.size, remote: disk.url }, { id: disk.id, isDrive: true }, { focus });
 }
 
 async function backToDrives() {
@@ -746,7 +842,7 @@ async function backToDrives() {
   $('#drive-empty').hidden = false;
   $('#results').hidden = true;
   $('#savebar').hidden = true;
-  refreshDrives();
+  showView('home');
 }
 
 async function noteBadSectors() {
@@ -797,11 +893,11 @@ async function useCopy() {
 
 if (D) {
   $('#drives-refresh').addEventListener('click', refreshDrives);
-  $('#drives-internal').addEventListener('change', refreshDrives);
+  for (const b of document.querySelectorAll('[data-go]')) b.addEventListener('click', () => showView(b.dataset.go === 'home' ? 'home' : b.dataset.go));
   $('#btn-back').addEventListener('click', backToDrives);
   $('#btn-image').addEventListener('click', imageDrive);
   $('#btn-usecopy').addEventListener('click', useCopy);
-  refreshDrives();
+  showView('home');
 }
 
 // -- reading one item (preview and saving) ----------------------------------------------------------------------

@@ -10,8 +10,8 @@ const fsp = fs.promises;
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const { listDrives, isOnSourceDrive } = require('./drives.cjs');
-const { AlignedReader, copyDisk, formatMap, MAX_READ } = require('./rawdisk.cjs');
+const { listDrives, listPhones, isOnSourceDrive } = require('./drives.cjs');
+const { AlignedReader, SliceReader, copyDisk, formatMap, MAX_READ } = require('./rawdisk.cjs');
 const { openUnique, OutFile } = require('./writer.cjs');
 
 const ORIGIN = 'app://yorecover';
@@ -65,18 +65,29 @@ handle('drives:list', async () => {
   return lastDrives.map((d) => ({ ...d, mountpoints: d.mountpoints.slice() }));
 });
 
-handle('drive:open', async (_e, drivePath) => {
+// partId (optional): one partition of that drive, picked from the list made here. The window never names an offset.
+handle('drive:open', async (_e, drivePath, partId) => {
   if (!lastDrives.length) lastDrives = await listDrives();
   const drive = lastDrives.find((d) => d.path === drivePath);
   if (!drive) throw Object.assign(new Error('That drive is no longer listed. Refresh the list.'), { code: 'GONE' });
+  const part = partId == null ? null : (drive.partitions || []).find((p) => p.id === partId);
+  if (partId != null && !part) throw Object.assign(new Error('That drive is no longer listed. Refresh the list.'), { code: 'GONE' });
   let fh;
-  try { fh = await fsp.open(drive.path, 'r'); } catch (e) { throw permissionHint(e); }
-  const reader = new AlignedReader(fh, drive.size, drive.sector);
-  try { await reader.read(0, drive.sector); } catch (e) { await fh.close().catch(() => {}); throw permissionHint(e); }
+  try { fh = await fsp.open(part && part.devicePath ? part.devicePath : drive.path, 'r'); } catch (e) { throw permissionHint(e); }
+  let reader;
+  try {
+    if (part && part.devicePath) reader = new AlignedReader(fh, part.size, drive.sector);       // Linux: the partition is its own device
+    else if (part) reader = new SliceReader(new AlignedReader(fh, drive.size, drive.sector), part.start, part.size);
+    else reader = new AlignedReader(fh, drive.size, drive.sector);
+    await reader.read(0, drive.sector);
+  } catch (e) { await fh.close().catch(() => {}); throw permissionHint(e); }
   const id = newId();
-  disks.set(id, { reader, fh, drive, path: drive.path });
-  return { id, size: reader.size, sector: drive.sector, name: drive.name, system: drive.system, url: `${ORIGIN}/_disk/${id}` };
+  disks.set(id, { reader, fh, drive, path: part && part.devicePath ? part.devicePath : drive.path });
+  const label = part ? [part.letter, part.label].filter(Boolean).join(' ') || 'Partition' : '';
+  return { id, size: reader.size, sector: drive.sector, name: part ? `${label} on ${drive.name}` : drive.name, system: part ? !!part.system : drive.system, url: `${ORIGIN}/_disk/${id}` };
 });
+
+handle('phones:list', async () => listPhones());
 
 handle('drive:bad', async (_e, id) => {
   const d = disks.get(id);

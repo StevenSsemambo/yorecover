@@ -23,6 +23,15 @@ Unreadable sectors are filled with zeros and counted, so one bad spot does not s
 
 macOS is not covered: make a disk copy with `sudo dd if=/dev/rdiskN of=copy.img bs=1m` and open it on the website.
 
+## Choosing what to recover
+
+The first screen asks what you want to get files back from:
+
+- **A drive or memory card**: every disk is listed with the drive letters on it (C:, D:, E:). Pick one letter to scan only that drive. A flash disk that Windows asks to format is marked. *Scan the whole disk* is for a drive with no letter or a lost partition.
+- **The Recycle Bin**: pick the Windows (NTFS) drive the files were deleted from. YoRecover reads the drive's file records and opens on a Recycle Bin tab with the original names and folders, including after the bin was emptied. Files still in the bin can be restored from Windows itself.
+- **A phone**: explains what can and cannot be recovered. A phone's own storage cannot be scanned from a computer (it is reached through MTP, which only copies files that exist now, and is encrypted). A phone's memory card works once it is in a card reader.
+- **A disk copy file**: an .img made earlier, for example with YoImage.
+
 ## For building
 
 ```bash

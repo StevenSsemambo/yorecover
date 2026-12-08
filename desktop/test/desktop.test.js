@@ -6,8 +6,8 @@ const fsp = fs.promises;
 const os = require('node:os');
 const path = require('node:path');
 
-const { normalizeLinux, normalizeWindows, isOnSourceDrive } = require('../drives.cjs');
-const { AlignedReader, copyDisk, formatMap } = require('../rawdisk.cjs');
+const { normalizeLinux, normalizeWindows, normalizePhones, isOnSourceDrive } = require('../drives.cjs');
+const { AlignedReader, SliceReader, copyDisk, formatMap } = require('../rawdisk.cjs');
 const { safeName, openUnique, OutFile } = require('../writer.cjs');
 
 const tmp = () => fsp.mkdtemp(path.join(os.tmpdir(), 'fr-'));
@@ -215,4 +215,128 @@ test('bad sectors are recorded as ranges and written as a map that YoRecover rea
 
 test('formatMap with no bad sectors is one good block', () => {
   assert.match(formatMap(4096, []), /0x00000000  0x00001000  \+\n$/);
+});
+
+// -- one drive letter at a time, and phones -----------------------------------------------------------------
+
+test('windows: each partition is listed with its letter, label, file system, start and size', () => {
+  const GB = 1024 ** 3;
+  const [disk] = normalizeWindows({
+    DeviceID: '\\\\.\\PHYSICALDRIVE0', Model: 'Samsung SSD 970', Size: String(466 * GB), BytesPerSector: 512, MediaType: 'Fixed hard disk media', InterfaceType: 'SCSI', Letters: ['C:', 'D:'],
+    Partitions: [
+      { Index: 0, Start: '1048576', Size: String(100 * 1024 * 1024), Letter: null, Label: null, FS: null, Free: '' },
+      { Index: 1, Start: '420000000', Size: String(300 * GB), Letter: 'C:', Label: 'Windows', FS: 'NTFS', Free: String(80 * GB) },
+      { Index: 2, Start: String(300 * GB + 420000000), Size: String(150 * GB), Letter: 'd:', Label: 'Data', FS: 'NTFS', Free: '5' },
+      { Index: 3, Start: String(999 * GB), Size: '1000', Letter: 'Z:', Label: 'outside the disk', FS: 'NTFS' },
+    ],
+  });
+  assert.equal(disk.partitions.length, 3, 'a partition that runs off the end of the disk is dropped');
+  const c = disk.partitions.find((p) => p.letter === 'C:');
+  assert.deepEqual([c.label, c.fs, c.start, c.size, c.system, c.free], ['Windows', 'NTFS', 420000000, 300 * GB, true, 80 * GB]);
+  assert.equal(disk.partitions.find((p) => p.letter === 'D:').system, false, 'letters are upper-cased');
+  assert.equal(disk.partitions[0].letter, '', 'a hidden partition has no letter');
+  assert.equal(new Set(disk.partitions.map((p) => p.id)).size, 3, 'ids are unique');
+  assert.ok(disk.partitions.every((p) => p.devicePath === null));
+});
+
+test('windows: a flash disk that asks to be formatted still has a letter, with no file system name', () => {
+  const [usb] = normalizeWindows({
+    DeviceID: '\\\\.\\PHYSICALDRIVE2', Model: 'Kingston DataTraveler', Size: '15518924800', BytesPerSector: 512, InterfaceType: 'USB', Letters: 'E:',
+    Partitions: { Index: 0, Start: '1048576', Size: '15517876224', Letter: 'E:', Label: '', FS: '', Free: '' },
+  });
+  assert.equal(usb.partitions.length, 1, 'a single partition given as a bare object works');
+  assert.deepEqual([usb.partitions[0].letter, usb.partitions[0].fs, usb.partitions[0].free], ['E:', '', null]);
+});
+
+test('linux: partitions are their own devices, with label, file system and mount point', () => {
+  const [d] = normalizeLinux({ blockdevices: [{
+    path: '/dev/sdb', size: '16000000000', type: 'disk', rm: true, tran: 'usb', vendor: 'SanDisk ', model: 'Ultra', 'log-sec': 512,
+    children: [
+      { path: '/dev/sdb1', size: '15900000000', type: 'part', label: 'PHOTOS', fstype: 'exfat', mountpoints: ['/media/me/PHOTOS'] },
+      { path: '/dev/sdb2', size: '0', type: 'part' },
+    ],
+  }] });
+  assert.equal(d.partitions.length, 1);
+  assert.deepEqual([d.partitions[0].devicePath, d.partitions[0].label, d.partitions[0].fs, d.partitions[0].letter], ['/dev/sdb1', 'PHOTOS', 'exfat', '/media/me/PHOTOS']);
+});
+
+test('a slice reader sees only its own partition, and cannot read into the next one', async () => {
+  const data = pattern(512 * 100);
+  const { f } = await makeFile(data);
+  const fh = await fsp.open(f, 'r');
+  const base = new AlignedReader(fh, data.length, 512);
+  const part = new SliceReader(base, 512 * 10, 512 * 20);
+  assert.equal(part.size, 512 * 20);
+  assert.deepEqual([...await part.read(0, 600)], [...data.subarray(512 * 10, 512 * 10 + 600)], 'offset 0 is the start of the partition');
+  assert.deepEqual([...await part.read(700, 100)], [...data.subarray(512 * 10 + 700, 512 * 10 + 800)], 'unaligned reads work');
+  const tail = await part.read(512 * 20 - 10, 500);
+  assert.equal(tail.length, 10, 'a read is cut off at the end of the partition');
+  assert.deepEqual([...tail], [...data.subarray(512 * 30 - 10, 512 * 30)]);
+  assert.equal((await part.read(512 * 20, 10)).length, 0, 'nothing past the end');
+  assert.throws(() => new SliceReader(base, 512 * 90, 512 * 20), RangeError, 'a partition past the end of the disk is refused');
+  assert.throws(() => new SliceReader(base, -512, 512), RangeError);
+  await fh.close();
+});
+
+test('a slice reader reports bad sectors as offsets inside the partition', async () => {
+  const data = pattern(512 * 100);
+  const { f } = await makeFile(data);
+  const fh = await fsp.open(f, 'r');
+  const flaky = { read: async (b, o, l, pos) => { if (pos <= 512 * 15 && pos + l > 512 * 15) { const e = new Error('io'); e.code = 'EIO'; throw e; } return fh.read(b, o, l, pos); } };
+  const part = new SliceReader(new AlignedReader(flaky, data.length, 512), 512 * 10, 512 * 20);
+  await part.read(0, 512 * 20);
+  assert.equal(part.badSectors, 1);
+  assert.deepEqual(part.badRanges, [[512 * 5, 512]], 'sector 15 of the disk is sector 5 of the partition');
+  await fh.close();
+});
+
+test('phones: only USB media devices are listed, never drives or memory cards', () => {
+  const list = normalizePhones([
+    { FriendlyName: 'SM-A125F', InstanceId: 'USB\\VID_04E8&PID_6860\\R58N1234' },
+    { FriendlyName: 'SM-A125F', InstanceId: 'USB\\VID_04E8&PID_6860&MI_00\\7&1' },
+    { FriendlyName: 'E:\\', InstanceId: 'SWD\\WPDBUSENUM\\_??_USBSTOR#DISK' },
+    { FriendlyName: 'Kingston', InstanceId: 'USBSTOR\\DISK&VEN_KINGSTON' },
+    { FriendlyName: 'F:\\', InstanceId: 'USB\\VID_1&PID_2\\3' },
+    { FriendlyName: '', InstanceId: 'USB\\VID_9' },
+  ]);
+  assert.deepEqual(list, [{ name: 'SM-A125F' }]);
+  assert.deepEqual(normalizePhones([]), []);
+  assert.deepEqual(normalizePhones(null), []);
+  assert.equal(normalizePhones({ FriendlyName: 'Pixel 7', InstanceId: 'USB\\VID_18D1' }).length, 1, 'a single device given as a bare object works');
+});
+
+test('scanning one drive letter: a real NTFS image placed inside a bigger disk is found and recovered through the slice reader', async () => {
+  const E = await import('../../public/js/engine/index.js');
+  const { gunzipSync } = require('node:zlib');
+  const { createHash } = require('node:crypto');
+  const dir = path.join(__dirname, '..', '..', 'testdata');
+  const ntfs = new Uint8Array(gunzipSync(fs.readFileSync(path.join(dir, 'ntfs.img.gz'))));
+  const exp = JSON.parse(fs.readFileSync(path.join(dir, 'ntfs-expected.json'), 'utf8'));
+  // A disk: 1 MB of other data (a different drive letter that must stay invisible), then our drive, then more other data.
+  const lead = 1024 * 1024, tail = 512 * 64;
+  const disk = Buffer.alloc(lead + ntfs.length + tail, 0xE7);
+  Buffer.from(ntfs).copy(disk, lead);
+  const f = path.join(await tmp(), 'disk.bin');
+  await fsp.writeFile(f, disk);
+  const fh = await fsp.open(f, 'r');
+  try {
+    const slice = new SliceReader(new AlignedReader(fh, disk.length, 512), lead, ntfs.length);
+    const src = { size: slice.size, read: (off, len) => slice.read(off, len) };
+    const vols = await E.findVolumes(src);
+    assert.equal(vols.length, 1, 'exactly this drive letter is found');
+    assert.equal(vols[0].start, 0, 'its start is 0 inside the slice, not at the partition offset');
+    await vols[0].loadFat();
+    const ents = [];
+    for await (const e of vols[0].walk({ includeDeleted: true })) if (!e.isDir) ents.push(e);
+    const bin = ents.filter((e) => e.recycle);
+    assert.ok(bin.length >= 2, 'Recycle Bin items are marked, so the Recycle Bin tab can show them');
+    assert.ok(bin.every((e) => e.path.startsWith('Recycle Bin/')), 'with original folders');
+    const live = Object.entries(exp.live)[0];
+    const e = ents.find((x) => !x.deleted && x.path === live[0]);
+    assert.ok(e, 'a live file is found');
+    const parts = [];
+    for await (const c of E.fileChunks(vols[0], e, {})) parts.push(c);
+    assert.equal(createHash('sha256').update(E.concat(parts)).digest('hex'), live[1].sha256, 'and its bytes are exactly right');
+    assert.equal(slice.badSectors, 0);
+  } finally { await fh.close(); }
 });

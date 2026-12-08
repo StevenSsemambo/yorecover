@@ -36,7 +36,7 @@
     </header>
 
     <section class="wrap intro">
-      <h1>Get files back from a flash disk that asks you to format it</h1>
+      <h1><span class="web-only">Get files back from a flash disk that asks you to format it</span><span class="desktop-only">Get your lost and deleted files back</span></h1>
       <p class="lede">Free, with no payment step. Your files stay on this device and nothing is uploaded.</p>
     </section>
 
@@ -53,15 +53,76 @@
                 <label class="btn btn-gold" for="file">Choose disk copy</label>
               </div>
             </div>
-            <div class="desktop-only">
-              <p class="drive-title">Choose the drive to recover from</p>
-              <p class="drive-hint">YoRecover reads the drive directly and never writes to it.</p>
-              <ul class="drives" id="drives-list" aria-live="polite"></ul>
-              <p class="drive-hint" id="drives-msg" role="status"></p>
-              <div class="drive-actions drive-tools">
-                <button class="btn btn-ghost-light" id="drives-refresh" type="button">Refresh the list</button>
-                <label class="check-light"><input type="checkbox" id="drives-internal"> Show the computer&rsquo;s own drives</label>
-                <label class="btn btn-ghost-light" for="file">Open a disk copy file</label>
+            <div class="desktop-only desk">
+              <div class="view" id="view-home">
+                <p class="drive-title">What do you want to get files back from?</p>
+                <p class="drive-hint">Choose one. YoRecover only reads. It never changes the drive you scan.</p>
+                <div class="cards">
+                  <button class="card" type="button" data-go="drives">
+                    <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="9" y="12" width="14" height="17" rx="3" fill="currentColor"/><rect x="11" y="3" width="10" height="9" fill="var(--pad)"/></svg>
+                    <strong>A drive or memory card</strong>
+                    <span>Flash disk, SD card, external hard drive, or a drive inside this computer. Pick the exact drive letter.</span>
+                  </button>
+                  <button class="card" type="button" data-go="bin">
+                    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M8 9h16l-1.5 19h-13z" fill="currentColor"/><rect x="6" y="6" width="20" height="3" rx="1" fill="currentColor"/><rect x="13" y="3" width="6" height="3" fill="var(--pad)"/></svg>
+                    <strong>The Recycle Bin</strong>
+                    <span>Files you deleted from this computer, even after the Recycle Bin was emptied.</span>
+                  </button>
+                  <button class="card" type="button" data-go="phone">
+                    <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="9" y="3" width="14" height="26" rx="3" fill="currentColor"/><rect x="11" y="6" width="10" height="16" fill="var(--pad)"/></svg>
+                    <strong>A phone</strong>
+                    <span>See what can be recovered from an Android phone or an iPhone, and what cannot.</span>
+                  </button>
+                  <label class="card" for="file">
+                    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M8 3h11l6 6v20H8z" fill="currentColor"/><path d="M19 3v6h6z" fill="var(--pad)"/></svg>
+                    <strong>A disk copy file</strong>
+                    <span>An .img file you saved earlier, for example with YoImage.</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="view" id="view-drives" hidden>
+                <button class="back" type="button" data-go="home">&larr; Back</button>
+                <p class="drive-title">Choose the drive to scan</p>
+                <p class="drive-hint">Pick the drive that lost its files. If it asks you to format it, or has no letter, use <em>Scan the whole disk</em> under it.</p>
+                <div class="disks" id="disks" aria-live="polite"></div>
+                <p class="drive-hint" id="drives-msg" role="status"></p>
+                <div class="drive-actions drive-tools">
+                  <button class="btn btn-ghost-light" id="drives-refresh" type="button">Refresh the list</button>
+                </div>
+              </div>
+
+              <div class="view" id="view-bin" hidden>
+                <button class="back" type="button" data-go="home">&larr; Back</button>
+                <p class="drive-title">Recover files from the Recycle Bin</p>
+                <p class="drive-hint">Choose the drive the files were deleted from. Every Windows drive has its own Recycle Bin. YoRecover reads that drive&rsquo;s file records and shows only the Recycle Bin items, with their original names and folders.</p>
+                <p class="note">If the files are still in the Recycle Bin, you do not need this: open the Recycle Bin on the desktop, right-click the file and choose Restore. YoRecover is for after the bin was emptied.</p>
+                <div class="disks" id="bin-drives" aria-live="polite"></div>
+                <p class="drive-hint" id="bin-msg" role="status"></p>
+              </div>
+
+              <div class="view" id="view-phone" hidden>
+                <button class="back" type="button" data-go="home">&larr; Back</button>
+                <p class="drive-title">Recovering files from a phone</p>
+                <p class="phone-seen" id="phone-seen" role="status"></p>
+                <div class="phone-help">
+                  <div>
+                    <h3>The phone&rsquo;s memory card</h3>
+                    <p>This is the best chance. Switch the phone off, take the memory card out, and put it into this computer with a card reader or the SD slot. It then appears as a drive. Go back and choose <em>A drive or memory card</em>.</p>
+                  </div>
+                  <div>
+                    <h3>A phone that shows up as a drive</h3>
+                    <p>Some older phones and cameras connect as a normal drive (&ldquo;USB storage&rdquo; mode). If yours does, it is listed under <em>A drive or memory card</em>.</p>
+                  </div>
+                  <div>
+                    <h3>The phone&rsquo;s own storage</h3>
+                    <p>A computer cannot scan this. Modern phones share their storage through a protocol that only lets the computer copy files that exist right now, and the phone encrypts what it stores. A scan would find nothing usable, so YoRecover does not pretend to offer one.</p>
+                  </div>
+                  <div>
+                    <h3>Where deleted phone files often still are</h3>
+                    <p>Google Photos &rarr; Library &rarr; Bin. Samsung Gallery &rarr; Recycle bin. Files app &rarr; Trash. iPhone Photos &rarr; Recently Deleted. These keep files for about 30 to 60 days. Also check Google or iCloud backups.</p>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -87,7 +148,7 @@
             <p class="status" id="bad-note" hidden></p>
             <div class="drive-actions" id="again" hidden>
               <label class="btn btn-ghost-light web-only" for="file">Open another disk copy</label>
-              <button class="btn btn-ghost-light desktop-only" id="btn-back" type="button">Choose another drive</button>
+              <button class="btn btn-ghost-light desktop-only" id="btn-back" type="button">Back to start</button>
               <button class="btn btn-ghost-light desktop-only" id="btn-image" type="button" hidden>Save a copy of this drive</button>
               <button class="btn btn-gold desktop-only" id="btn-usecopy" type="button" hidden>Recover from the copy</button>
             </div>
@@ -152,6 +213,7 @@ yoimage /dev/sdX flash.img --hash      (Linux and Mac; on Windows use a number o
             <button class="tab" type="button" data-f="media" aria-pressed="false">Video &amp; audio <span class="n">0</span></button>
             <button class="tab" type="button" data-f="other" aria-pressed="false">Other <span class="n">0</span></button>
             <button class="tab" type="button" data-f="deleted" aria-pressed="false">Deleted <span class="n">0</span></button>
+            <button class="tab" type="button" data-f="recycle" aria-pressed="false" id="tab-recycle" hidden>Recycle Bin <span class="n">0</span></button>
           </div>
           <label class="search">
             <span class="vh">Search by name</span>

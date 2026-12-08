@@ -139,4 +139,37 @@ function formatMap(size, badRanges, command = 'YoRecover desktop') {
   return lines.join('\n') + '\n';
 }
 
-module.exports = { AlignedReader, copyDisk, formatMap, DriveError, MAX_READ };
+/**
+ * One partition of a disk that is open as a whole: reads are shifted by the partition's start and stop at its end,
+ * so the scan sees only that drive letter. Bad sectors are counted by the underlying reader.
+ */
+class SliceReader {
+  constructor(base, start, length) {
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(length) || start < 0 || length <= 0 || start + length > base.size) {
+      throw new RangeError('bad partition range');
+    }
+    this.base = base;
+    this.start = start;
+    this.sector = base.sector;
+    this.size = length - (length % base.sector);
+  }
+
+  get badSectors() { return this.base.badSectors; }
+
+  get badRanges() {
+    const end = this.start + this.size, out = [];
+    for (const [o, n] of this.base.badRanges) {
+      const a = Math.max(o, this.start), b = Math.min(o + n, end);
+      if (b > a) out.push([a - this.start, b - a]);
+    }
+    return out;
+  }
+
+  async read(off, len) {
+    if (!Number.isSafeInteger(off) || !Number.isSafeInteger(len) || off < 0 || len < 0) throw new RangeError('bad read range');
+    if (off >= this.size || len === 0) return new Uint8Array(0);
+    return this.base.read(this.start + off, Math.min(len, this.size - off));
+  }
+}
+
+module.exports = { AlignedReader, SliceReader, copyDisk, formatMap, DriveError, MAX_READ };
