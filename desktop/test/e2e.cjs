@@ -105,6 +105,20 @@ const ok = (m) => console.log('  ok   ' + m);
     const mapText = fs.readFileSync(copyPath + '.map', 'utf8');
     assert.match(mapText, /0x[0-9A-F]+  0x[0-9A-F]+  \+/);
     ok('bad-sector map written next to the copy');
+    // A copy that was stopped half-way continues when the same file is chosen again, and finishes as an exact copy
+    {
+      const whole = fs.readFileSync(imgPath);
+      const half = Math.floor(whole.length / 2 / 512) * 512;
+      const hex = (n) => '0x' + n.toString(16).toUpperCase().padStart(8, '0');
+      fs.writeFileSync(copyPath, Buffer.concat([whole.subarray(0, half), Buffer.alloc(whole.length - half)]));
+      fs.writeFileSync(copyPath + '.map', `# Mapfile.\n${hex(half)}     ?               1\n${hex(0)}  ${hex(half)}  +\n${hex(half)}  ${hex(whole.length - half)}  ?\n`);
+      await page.click('#btn-image');
+      for (let i = 0; i < 120 && sha(fs.readFileSync(copyPath)) !== sha(whole); i++) await new Promise((r) => setTimeout(r, 250));
+      assert.equal(sha(fs.readFileSync(copyPath)), sha(whole));
+      await page.waitForFunction(() => /is saved/.test(document.querySelector('#status').textContent), null, { timeout: 30000 });
+      assert.match(fs.readFileSync(copyPath + '.map', 'utf8'), /0x00000000  0x[0-9A-F]+  \+\n$/);
+      ok('a half-finished copy continues from its map and ends identical to the drive');
+    }
     await page.click('#btn-usecopy');
     await page.waitForFunction((n) => document.querySelectorAll('#rows tr').length >= n, live.length, { timeout: 60000 });
     assert.equal(await page.isVisible('#btn-image'), false);
@@ -115,6 +129,7 @@ const ok = (m) => console.log('  ok   ' + m);
     // The content search and the fingerprint run in a background worker; it must be able to read the drive too
     await page.click('#btn-carve');
     await page.waitForFunction(() => !document.querySelector('#busy') || document.querySelector('#busy').hidden, null, { timeout: 60000 });
+    await page.evaluate(() => { document.querySelector('details.adv').open = true; });   // the fingerprint button is under "Advanced tools"
     await page.click('#btn-hash');
     await page.waitForFunction(() => /SHA-256 of/.test(document.querySelector('#hash-out').textContent), null, { timeout: 60000 });
     const hashed = (await page.textContent('#hash-out')).match(/[0-9a-f]{64}/)[0];

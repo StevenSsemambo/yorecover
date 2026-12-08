@@ -19,7 +19,14 @@ Windows SmartScreen may say "Windows protected your PC" because the file is not 
 3. Wait for the scan, select files, save them to a folder or a ZIP **on a different drive**. The app refuses to save onto the drive being recovered.
 
 If the drive is failing (the computer hangs on it, files are slow to open), choose **Save a copy of this drive** first, unplug it, then recover from the copy.
-Unreadable sectors are filled with zeros and counted, so one bad spot does not stop the recovery.
+
+**How the copy treats a failing drive.** It works the way data-recovery professionals do (the same method as YoImage, and GNU ddrescue):
+1. It copies the healthy parts first, in large blocks. On a read error it jumps ahead instead of grinding on the bad spot.
+2. It comes back to what it jumped over, in smaller blocks.
+3. For each damaged block it reads sector by sector from both edges inward, then reads the middle, then tries the sectors that still fail once more.
+
+Easy data is taken first, so a drive that dies half-way has already given up as much as possible, and a sector is only recorded as unreadable after it was really tried. **Stopping does not lose anything:** press Stop (or an unplugged drive ends the copy) and the copy so far is kept, with its map. To continue, choose *Save a copy of this drive* again and pick **the same file**. The map is the same text format YoImage and GNU ddrescue use, so any of the three can continue another's copy. Unreadable sectors end up as zeros in the copy, and the app marks the files that sat on them.
+On Linux the drive is read without the system cache (otherwise one bad sector makes the seven healthy sectors around it fail too). On Windows the drive is read through the normal Windows cache, like YoImage does; the desktop copy makes one extra try at the sectors that still fail; YoImage's `--retries` option lets you try them more times, and `--direct` is Linux-only there too.
 
 macOS is not covered: make a disk copy with `sudo dd if=/dev/rdiskN of=copy.img bs=1m` and open it on the website.
 
@@ -38,7 +45,8 @@ The first screen asks what you want to get files back from:
 cd desktop
 npm install
 npm start             # run from source
-npm test              # unit tests (drive lists, sector-aligned reads, bad sectors, safe writer)
+npm test              # unit tests (drive lists, sector-aligned reads, safe writer, the multi-pass copy; also compares it with the real YoImage when Go is installed)
+npm run test:fuse     # the copy against real kernel read errors (Linux, needs fuse3 and `pip install mfusepy`)
 npm run e2e           # runs the real app on a loop device (Linux, root, xvfb, playwright)
 npm run dist:win      # dist/YoRecover-Setup-<version>.exe and dist/YoRecover-<version>-portable.exe   (works from Linux too)
 npm run dist:linux    # dist/YoRecover-<version>-x86_64.AppImage

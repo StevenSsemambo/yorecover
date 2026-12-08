@@ -48,5 +48,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Desktop app unit tests (drive lists, sector-aligned reads, bad sectors, safe writer)
-        run: node --test desktop/test/desktop.test.js
+      - name: Desktop app unit tests (drive lists, sector-aligned reads, safe writer, the multi-pass disk copy and its map)
+        run: node --test desktop/test/desktop.test.js desktop/test/rescue.test.js
+      # Real kernel read errors (EIO) from a FUSE file, run through the real copy. Skips itself if FUSE cannot be set up.
+      - name: Disk copy against real I/O errors
+        run: |
+          sudo apt-get install -y fuse3 python3-pip || true
+          pip install --break-system-packages mfusepy || pip install mfusepy || true
+          node --test desktop/test/realerr.test.js

@@ -4,6 +4,8 @@
 // to whole sectors and trimmed afterwards. Unreadable sectors become zeros and are counted, so one
 // bad spot never stops a recovery.
 
+const { constants: FS } = require('node:fs');
+
 const FATAL_CODES = new Set(['ENODEV', 'ENXIO', 'ENOENT', 'EBADF', 'EACCES', 'EPERM', 'EBUSY']);
 const MAX_READ = 4 * 1024 * 1024;
 
@@ -60,6 +62,55 @@ class AlignedReader {
     return new Uint8Array(buf.buffer, buf.byteOffset + (off - start), len);
   }
 
+  /**
+   * Linux only: a reader that bypasses the kernel's cache (O_DIRECT). Without it the kernel reads 4 KB pages, so one
+   * bad sector makes its seven healthy neighbours fail with it. With it, only the bad sector is lost. Returns null when
+   * the device cannot be opened this way, and the caller carries on with ordinary reads.
+   */
+  static async openDirect(fsp, devicePath, size, sector = 512) {
+    if (process.platform !== 'linux' || !FS.O_DIRECT) return null;
+    let fh;
+    try { fh = await fsp.open(devicePath, FS.O_RDONLY | FS.O_DIRECT); } catch { return null; }
+    const r = new AlignedReader(fh, size, sector);
+    r.direct = true;
+    try { await r.allocBuffer(sector); } catch { await fh.close().catch(() => {}); return null; }
+    return r;
+  }
+
+  /**
+   * A buffer the reads can fill. For direct reads it must sit at an address the kernel accepts, which is found by
+   * trying (EINVAL means "not aligned"); a read that fails any other way means the alignment was accepted.
+   */
+  async allocBuffer(n) {
+    if (!this.direct) return Buffer.alloc(n);
+    const big = Buffer.allocUnsafeSlow(n + 4096);
+    for (let k = 0; k < 4096; k += 16) {
+      try { await this.fh.read(big.subarray(k, k + this.sector), 0, this.sector, 0); } catch (e) { if (e && e.code === 'EINVAL') continue; }
+      return big.subarray(k, k + n);
+    }
+    throw new DriveError('ALIGN', 'Direct reads are not available on this device.');
+  }
+
+  /**
+   * One raw read for the rescue copy: fills the start of `buf` from `pos` and returns how many bytes arrived before
+   * an unreadable sector or the end. Nothing is zero-filled and nothing is counted as bad here: the caller decides.
+   * Throws only when the drive itself is gone.
+   */
+  async rawRead(buf, pos) {
+    if (pos % this.sector !== 0 || buf.length % this.sector !== 0) throw new RangeError('a raw read must start and end on a sector boundary');
+    let got = 0;
+    try {
+      while (got < buf.length) {
+        const { bytesRead } = await this.fh.read(buf, got, buf.length - got, pos + got);
+        if (bytesRead === 0) break;
+        got += bytesRead;
+      }
+    } catch (e) {
+      if (e && FATAL_CODES.has(e.code)) throw this._fatal(e);
+    }
+    return got;
+  }
+
   _markBad(buf, from, n, base) {
     buf.fill(0, from, from + n);
     this.badSectors += Math.ceil(n / this.sector);
@@ -102,44 +153,6 @@ class AlignedReader {
 }
 
 /**
- * Copies the whole reader to `out` (a FileHandle opened for writing). Resumes nothing, overwrites nothing:
- * the caller chooses a new file. onProgress({done,total,bad}) is called after every chunk.
- */
-async function copyDisk(reader, out, { onProgress, signal, chunk = 1024 * 1024 } = {}) {
-  let done = 0;
-  while (done < reader.size) {
-    if (signal && signal.aborted) throw Object.assign(new Error('Stopped'), { name: 'AbortError' });
-    const data = await reader.read(done, Math.min(chunk, reader.size - done));
-    if (data.length === 0) break;
-    let w = 0;
-    while (w < data.length) {
-      const { bytesWritten } = await out.write(data, w, data.length - w, done + w);
-      w += bytesWritten;
-    }
-    done += data.length;
-    if (onProgress) onProgress({ done, total: reader.size, bad: reader.badSectors });
-  }
-  return { bytes: done, bad: reader.badSectors, badRanges: reader.badRanges };
-}
-
-/** The copy's progress map in the text format YoImage and GNU ddrescue use, so YoRecover can read it. */
-function formatMap(size, badRanges, command = 'YoRecover desktop') {
-  const hex = (n) => '0x' + n.toString(16).toUpperCase().padStart(8, '0');
-  const lines = ['# Mapfile. Created by YoRecover desktop', '# Command line: ' + command, '# current_pos  current_status  current_pass', hex(size) + '     +               1', '#      pos        size  status'];
-  const bad = badRanges.slice().sort((a, b) => a[0] - b[0]);
-  let pos = 0;
-  for (const [off, len] of bad) {
-    const o = Math.max(off, pos), end = Math.min(size, off + len);
-    if (end <= o) continue;
-    if (o > pos) lines.push(`${hex(pos)}  ${hex(o - pos)}  +`);
-    lines.push(`${hex(o)}  ${hex(end - o)}  -`);
-    pos = end;
-  }
-  if (pos < size) lines.push(`${hex(pos)}  ${hex(size - pos)}  +`);
-  return lines.join('\n') + '\n';
-}
-
-/**
  * One partition of a disk that is open as a whole: reads are shifted by the partition's start and stop at its end,
  * so the scan sees only that drive letter. Bad sectors are counted by the underlying reader.
  */
@@ -165,6 +178,13 @@ class SliceReader {
     return out;
   }
 
+  allocBuffer(n) { return this.base.allocBuffer(n); }
+
+  async rawRead(buf, pos) {
+    if (pos < 0 || pos + buf.length > this.size) throw new RangeError('bad read range');
+    return this.base.rawRead(buf, this.start + pos);
+  }
+
   async read(off, len) {
     if (!Number.isSafeInteger(off) || !Number.isSafeInteger(len) || off < 0 || len < 0) throw new RangeError('bad read range');
     if (off >= this.size || len === 0) return new Uint8Array(0);
@@ -172,4 +192,4 @@ class SliceReader {
   }
 }
 
-module.exports = { AlignedReader, SliceReader, copyDisk, formatMap, DriveError, MAX_READ };
+module.exports = { AlignedReader, SliceReader, DriveError, MAX_READ };

@@ -886,17 +886,24 @@ async function imageDrive() {
   const stop = D.onImageProgress((p) => {
     const pct = p.total ? Math.min(100, Math.round((p.done / p.total) * 100)) : 0;
     $('#prog').value = pct;
-    $('#busy-text').textContent = `Copying the drive: ${pct}% (${E.formatBytes(p.done)} of ${E.formatBytes(p.total)})`;
+    const left = p.bad + p.pending;
+    $('#busy-text').textContent = `${p.phase[0].toUpperCase()}${p.phase.slice(1)}: ${pct}% copied (${E.formatBytes(p.done)} of ${E.formatBytes(p.total)})`
+      + (p.bad ? `. Unreadable so far: ${E.formatBytes(p.bad)}` : '')
+      + (p.rate > 0 && left ? `. ${E.formatBytes(p.rate)} per second` : '')
+      + (p.resumed ? '. Continuing an earlier copy' : '');
   });
   try {
     const r = await D.imageDrive(state.disk.id);
     if (r) {
       state.copy = r;
-      setStatus(`The copy \u201c${r.label}\u201d is saved, with its bad-sector map.` + (r.bad ? ` ${r.bad} unreadable sectors were filled with zeros.` : ' Every sector was read.') + ' You can unplug the drive and recover from the copy.');
+      const lost = r.unreadable ? ` ${E.formatBytes(r.unreadable)} could not be read and ${r.stopped ? 'is not copied yet' : 'is filled with zeros'}.` : '';
+      if (r.error) setStatus(`${r.error} ${E.formatBytes(r.bytes)} of ${E.formatBytes(r.total)} was copied so far.`);
+      else if (r.stopped) setStatus(`Copying was stopped with ${E.formatBytes(r.bytes)} of ${E.formatBytes(r.total)} copied.${lost} It was kept. To continue, choose \u201cSave a copy of this drive\u201d again and pick the same file. You can also recover from what is copied so far.`);
+      else setStatus(`The copy \u201c${r.label}\u201d is saved, with its bad-sector map.` + (r.unreadable ? lost : ' Every sector was read.') + ' You can unplug the drive and recover from the copy.');
       $('#btn-usecopy').hidden = false;
     }
   } catch (e) {
-    setStatus(e && e.name === 'AbortError' ? 'Copying was stopped. The partial copy was removed.' : (e && e.message) || 'The copy could not be made.');
+    setStatus((e && e.message) || 'The copy could not be made.');
   } finally {
     stop();
     state.ctrl = null;

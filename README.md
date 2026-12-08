@@ -120,7 +120,7 @@ python/            the original command-line tool (also useful for making disk c
 - exFAT: lost folders cannot be rediscovered the way they can on FAT. Search by content covers the rest.
 - OpenDocument files found by content are saved as `.odf`; rename to `.odt`, `.ods` or `.odp`.
 - Not yet tested on physical USB sticks. The desktop app is tested end to end on a Linux loop device (FAT32 and NTFS). Its Windows drive listing and administrator prompt are written to Microsoft's documented behaviour but have never been run on Windows.
-- The desktop app copies failing drives with simple skip-ahead on bad sectors. For a badly failing drive use YoImage, which retries and trims.
+- The desktop app's disk copy uses the same multi-pass method as YoImage (healthy parts first, damaged parts approached gradually, trimming, one retry pass, a map, and continuing after a stop). Tested against simulated failing drives, identical to YoImage's results on them, and against real Linux kernel read errors. Not yet tested on a real failing drive or on Windows. For many retries, use YoImage. Scanning a failing drive directly (without copying first) still skips ahead over bad stretches, so copy a failing drive first.
 
 ## Licenses
 

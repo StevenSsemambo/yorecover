@@ -11,7 +11,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const { listDrives, listPhones, isOnSourceDrive } = require('./drives.cjs');
-const { AlignedReader, SliceReader, copyDisk, formatMap, MAX_READ } = require('./rawdisk.cjs');
+const { AlignedReader, SliceReader, MAX_READ } = require('./rawdisk.cjs');
+const { rescue, openCopyTarget, writeMapFile, FINISHED } = require('./rescue.cjs');
 const { openUnique, OutFile } = require('./writer.cjs');
 
 const ORIGIN = 'app://yorecover';
@@ -190,39 +191,59 @@ handle('image:start', async (event, id) => {
   const d = disks.get(id);
   if (!d) throw new Error('The drive is not open.');
   if (imaging) throw new Error('A disk copy is already being made.');
-  const r = await dialog.showSaveDialog(win, { title: 'Save a copy of the drive as', defaultPath: 'flash-disk-copy.img', filters: [{ name: 'Disk copy', extensions: ['img'] }] });
+  const r = await dialog.showSaveDialog(win, {
+    title: 'Save a copy of the drive as (to continue an earlier copy, choose the same file again)',
+    defaultPath: 'flash-disk-copy.img', filters: [{ name: 'Disk copy', extensions: ['img'] }],
+  });
   if (r.canceled || !r.filePath) return null;
   refuseSameDrive(path.dirname(r.filePath), id);
-  try {
-    const st = await fsp.statfs(path.dirname(r.filePath));
-    if (st.bavail * st.bsize < d.reader.size + 16 * 1024 * 1024) {
-      throw Object.assign(new Error('There is not enough free space for the copy. It needs ' + Math.ceil(d.reader.size / 1e9) + ' GB.'), { code: 'NO_SPACE' });
-    }
-  } catch (e) { if (e.code === 'NO_SPACE') throw e; }
-  const out = await fsp.open(r.filePath, 'w');
+  const size = d.reader.size;
+  const imagePath = r.filePath;
+  // A copy that was stopped earlier (its map and image are both here) continues; anything else starts fresh.
+  const { out, map, resumed } = await openCopyTarget(fsp, imagePath, size);
+  if (!resumed) {
+    try {
+      const st = await fsp.statfs(path.dirname(imagePath));
+      if (st.bavail * st.bsize < size + 16 * 1024 * 1024) {
+        await out.close().catch(() => {});
+        await fsp.unlink(imagePath).catch(() => {});
+        throw Object.assign(new Error('There is not enough free space for the copy. It needs ' + Math.ceil(size / 1e9) + ' GB.'), { code: 'NO_SPACE' });
+      }
+    } catch (e) { if (e.code === 'NO_SPACE') throw e; }
+  }
+  // Linux: read the drive without the kernel cache, so a bad sector does not take its healthy neighbours with it.
+  const direct = d.drive && !(d.reader instanceof SliceReader) ? await AlignedReader.openDirect(fsp, d.path, size, d.reader.sector) : null;
+  const source = direct || d.reader;
   const ctrl = new AbortController();
   imaging = ctrl;
-  let last = 0;
+  const command = 'YoRecover desktop, ' + d.path;
+  let last = 0, stopped = false, failure = null;
   try {
-    const res = await copyDisk(d.reader, out, {
-      signal: ctrl.signal,
+    await rescue({
+      source, out, map, sector: d.reader.sector, retries: 1, signal: ctrl.signal,
+      saveMap: (m) => writeMapFile(fsp, imagePath, m, command),
       onProgress: (p) => {
         const now = Date.now();
-        if (now - last > 200 || p.done === p.total) { last = now; event.sender.send('image:progress', p); }
+        if (now - last > 200) { last = now; event.sender.send('image:progress', { ...p, resumed }); }
       },
     });
-    await out.close();
-    await fsp.writeFile(r.filePath + '.map', formatMap(d.reader.size, res.badRanges, 'YoRecover desktop, ' + d.path));
-    const token = newId();
-    tokens.set(token, { kind: 'copy', path: r.filePath });
-    return { token, label: path.basename(r.filePath), bytes: res.bytes, bad: res.bad };
   } catch (e) {
-    await out.close().catch(() => {});
-    await fsp.unlink(r.filePath).catch(() => {});
-    throw e;
-  } finally {
-    imaging = null;
+    if (e && e.name === 'AbortError') stopped = true; else failure = e;
   }
+  // Whatever happened, what was copied so far stays on disk, with its map, so the copy can be continued.
+  await out.close().catch(() => {});
+  if (direct) await direct.fh.close().catch(() => {});
+  await writeMapFile(fsp, imagePath, map, command).catch(() => {});
+  imaging = null;
+  const token = newId();
+  tokens.set(token, { kind: 'copy', path: imagePath });
+  const unreadable = map.unreadable();
+  const result = {
+    token, label: path.basename(imagePath), bytes: map.total(FINISHED), total: size, unreadable, bad: Math.ceil(unreadable / d.reader.sector),
+    resumed, stopped, complete: unreadable === 0, precise: !!direct,
+  };
+  if (failure) result.error = (permissionHint(failure).message || 'The drive stopped answering.');
+  return result;
 });
 handle('image:cancel', async () => { if (imaging) imaging.abort(); return true; });
 

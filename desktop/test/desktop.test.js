@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { normalizeLinux, normalizeWindows, normalizePhones, isOnSourceDrive } = require('../drives.cjs');
-const { AlignedReader, SliceReader, copyDisk, formatMap } = require('../rawdisk.cjs');
+const { AlignedReader, SliceReader } = require('../rawdisk.cjs');
 const { safeName, openUnique, OutFile } = require('../writer.cjs');
 
 const tmp = () => fsp.mkdtemp(path.join(os.tmpdir(), 'fr-'));
@@ -122,29 +122,6 @@ test('a removed drive stops the read with a clear error instead of returning zer
   await assert.rejects(new AlignedReader(denied, 512 * 10, 512).read(0, 512), (e) => e.code === 'PERMISSION');
 });
 
-test('copyDisk makes an exact copy and can be cancelled', async () => {
-  const data = pattern(512 * 2500 + 37);
-  const { dir, f } = await makeFile(data);
-  const fh = await fsp.open(f, 'r');
-  const reader = new AlignedReader(fh, data.length, 512);
-  const outPath = path.join(dir, 'copy.img');
-  const out = await fsp.open(outPath, 'w');
-  const progress = [];
-  const res = await copyDisk(reader, out, { chunk: 64 * 1024, onProgress: (p) => progress.push(p.done) });
-  await out.close();
-  assert.equal(res.bytes, 512 * 2500);
-  assert.deepEqual([...await fsp.readFile(outPath)], [...data.subarray(0, 512 * 2500)]);
-  assert.equal(progress.at(-1), 512 * 2500);
-
-  const ctrl = new AbortController();
-  const out2 = await fsp.open(path.join(dir, 'c2.img'), 'w');
-  await assert.rejects(copyDisk(new AlignedReader(fh, data.length, 512), out2, { signal: ctrl.signal, chunk: 4096, onProgress: () => ctrl.abort() }), { name: 'AbortError' });
-  await out2.close();
-  await fh.close();
-});
-
-// -- writing files -----------------------------------------------------------------------------------------
-
 test('unsafe names are cleaned and nothing can leave the folder', async () => {
   assert.equal(safeName('..'), '_');
   assert.equal(safeName('a/b\\c:d'), 'a_b_c_d');
@@ -188,33 +165,6 @@ test('OutFile writes chunks, sets the date, and abort removes the partial file',
   await o2.write(new Uint8Array(5));
   await o2.abort();
   await assert.rejects(fsp.stat(b.full));
-});
-
-test('bad sectors are recorded as ranges and written as a map that YoRecover reads back', async () => {
-  const data = pattern(512 * 64).map((v) => v | 1);
-  const { f } = await makeFile(data);
-  const fh = await fsp.open(f, 'r');
-  const bad = new Set([10, 11, 40]);                                   // sectors that cannot be read
-  const flaky = { read: async (b, o, l, pos) => {
-    for (let s = pos / 512; s < (pos + l) / 512; s++) if (bad.has(s)) throw Object.assign(new Error('I/O error'), { code: 'EIO' });
-    return fh.read(b, o, l, pos);
-  } };
-  const r = new AlignedReader(flaky, data.length, 512);
-  const out = await fsp.open(path.join(await tmp(), 'c.img'), 'w');
-  const res = await copyDisk(r, out, { chunk: 16 * 512 });
-  await out.close();
-  assert.deepEqual(res.badRanges, [[10 * 512, 2 * 512], [40 * 512, 512]]);
-  const text = formatMap(r.size, res.badRanges);
-  const E = await import(require('node:url').pathToFileURL(path.join(__dirname, '..', '..', 'public', 'js', 'engine', 'mapfile.js')).href);
-  const map = E.parseMapfile(text, r.size);
-  assert.equal(map.unreadable, 3 * 512);
-  assert.equal(E.mapOverlap(map, [[0, 512 * 10]]), 0);
-  assert.equal(E.mapOverlap(map, [[10 * 512 - 100, 300]]), 200);
-  await fh.close();
-});
-
-test('formatMap with no bad sectors is one good block', () => {
-  assert.match(formatMap(4096, []), /0x00000000  0x00001000  \+\n$/);
 });
 
 // -- one drive letter at a time, and phones -----------------------------------------------------------------
