@@ -10,7 +10,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const assert = require('node:assert/strict');
-const { _electron } = require('playwright');
+const { _electron } = require('playwright-core');
 
 const root = path.join(__dirname, '..', '..');
 const IMAGE = process.env.FR_IMAGE || 'fat32';        // fat32 (default) or ntfs
