@@ -19,6 +19,11 @@ jobs:
       - run: npm test
         working-directory: desktop
       # signAndEditExecutable=true here lets the build add the YoRecover icon to the .exe
+      # The app's pages live in /public and are copied into desktop/www (which git ignores). Without this
+      # step the exe ships with no pages and opens a blank "Not found". The check fails the build if www is empty.
+      - run: npm run prepare-app && node -e "require('fs').accessSync('www/index.html'); console.log('www/index.html present')"
+        shell: bash
+        working-directory: desktop
       # bash, not PowerShell: PowerShell splits  -c.win.x=y  at the dot and electron-builder then looks for a file named ".win.x=y".
       # requestedExecutionLevel=requireAdministrator is already set in desktop/package.json.
       - run: npx electron-builder --win --x64 --publish never --config.win.signAndEditExecutable=true
@@ -37,6 +42,11 @@ jobs:
       - run: npm ci || npm install
         working-directory: desktop
       - run: npm test
+        working-directory: desktop
+      # The app's pages live in /public and are copied into desktop/www (which git ignores). Without this
+      # step the exe ships with no pages and opens a blank "Not found". The check fails the build if www is empty.
+      - run: npm run prepare-app && node -e "require('fs').accessSync('www/index.html'); console.log('www/index.html present')"
+        shell: bash
         working-directory: desktop
       - run: npx electron-builder --linux --x64 --publish never
         working-directory: desktop
