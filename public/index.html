@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>YoRecover</title>
   <meta name="description" content="Free file recovery for flash disks and memory cards. Works offline. Nothing is uploaded.">
+  <meta name="author" content="SayMyTech Developers">
   <meta name="theme-color" content="#0e3b2e">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -12,10 +13,32 @@
   <link rel="preload" href="fonts/atkinson-hyperlegible-next-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/chakra-petch-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/app.css">
+  <script src="js/splash.js"></script>
+  <noscript><style>#splash { display: none !important; } .splashing .board, .splashing main, .splashing .foot { visibility: visible !important; }</style></noscript>
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
-  <a class="skip" href="#results">Skip to your files</a>
+  <div id="splash" class="splash" role="dialog" aria-modal="true" aria-label="YoRecover, by SayMyTech Developers">
+    <button id="splash-skip" class="splash-skip" type="button">Skip</button>
+    <div class="splash-in">
+      <svg class="splash-mark" viewBox="0 0 64 64" width="104" height="104" aria-hidden="true">
+        <path class="sm-bubble" d="M12 6h40a8 8 0 0 1 8 8v24a8 8 0 0 1-8 8H31L16 58V46h-4a8 8 0 0 1-8-8V14a8 8 0 0 1 8-8z" fill="#d9a520"/>
+        <g fill="none" stroke="#0e3b2e" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
+          <polyline class="sm-code" pathLength="1" points="24,17 15,26 24,35"/>
+          <polyline class="sm-code sm-d2" pathLength="1" points="40,17 49,26 40,35"/>
+          <line class="sm-code sm-d3" pathLength="1" x1="35" y1="15" x2="29" y2="37"/>
+        </g>
+      </svg>
+      <p class="splash-co"><span>SayMyTech</span><small>Developers</small></p>
+      <p class="splash-presents">presents</p>
+      <div class="splash-app"><img src="icons/icon.svg" alt="" width="56" height="56"><strong>YoRecover</strong></div>
+      <p class="splash-tag">Get your lost files back. Free.</p>
+      <div class="splash-bar" aria-hidden="true"><i></i></div>
+      <p class="splash-load">Getting ready</p>
+    </div>
+  </div>
+
+  <a class="skip" id="skip-main" href="#results">Skip to your files</a>
 
   <div class="board">
     <header class="wrap top">
@@ -29,6 +52,7 @@
         </svg>
         <span>YoRecover</span>
       </a>
+      <span class="by">by SayMyTech Developers</span>
       <div class="top-actions">
         <span id="offline-chip" class="chip" hidden>Works offline</span>
         <button id="install-btn" class="btn btn-quiet" type="button" hidden>Install app</button>
@@ -38,6 +62,12 @@
     <section class="wrap intro">
       <h1><span class="web-only">Get files back from a flash disk that asks you to format it</span><span class="desktop-only">Get your lost and deleted files back</span></h1>
       <p class="lede">Free, with no payment step. Your files stay on this device and nothing is uploaded.</p>
+      <ol class="steps desktop-only" id="steps" aria-label="Your progress">
+        <li data-step="1" aria-current="step"><span class="num" aria-hidden="true">1</span><span>Choose</span></li>
+        <li data-step="2"><span class="num" aria-hidden="true">2</span><span>Scan</span></li>
+        <li data-step="3"><span class="num" aria-hidden="true">3</span><span>Pick files</span></li>
+        <li data-step="4"><span class="num" aria-hidden="true">4</span><span>Save</span></li>
+      </ol>
     </section>
 
     <section class="wrap" aria-label="Your disk copy">
@@ -57,6 +87,7 @@
               <div class="view" id="view-home">
                 <p class="drive-title">What do you want to get files back from?</p>
                 <p class="drive-hint">Choose one. YoRecover only reads. It never changes the drive you scan.</p>
+                <p class="note"><strong>Before you start:</strong> stop using the drive you want files back from. Do not save new files onto it and do not format it. New data can overwrite the files you want back.</p>
                 <div class="cards">
                   <button class="card" type="button" data-go="drives">
                     <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="9" y="12" width="14" height="17" rx="3" fill="currentColor"/><rect x="11" y="3" width="10" height="9" fill="var(--pad)"/></svg>
@@ -197,6 +228,7 @@ yoimage /dev/sdX flash.img --hash      (Linux and Mac; on Windows use a number o
         <div class="results-head">
           <h2 id="results-title">Your files</h2>
           <p class="summary" id="summary"></p>
+          <p class="next-hint" id="next-hint" role="status" hidden></p>
         </div>
 
         <section class="advisor" id="advisor" hidden aria-labelledby="advisor-title">
@@ -222,16 +254,22 @@ yoimage /dev/sdX flash.img --hash      (Linux and Mac; on Windows use a number o
         </div>
 
         <div class="more" id="more">
-          <p>Missing something? These searches take longer.</p>
+          <p>Can&rsquo;t see a file you expected? Search deeper. These searches take longer.</p>
           <div class="more-actions">
-            <button class="btn btn-line" id="btn-carve" type="button">Search by content</button>
+            <button class="btn btn-line" id="btn-carve" type="button">Search deeper for more files</button>
             <button class="btn btn-line" id="btn-deep" type="button">Look for lost folders</button>
-            <button class="btn btn-line" id="btn-hash" type="button">Fingerprint disk copy</button>
-            <button class="btn btn-line" id="btn-map" type="button">Load bad-sector map</button>
-            <input id="map-file" type="file" accept=".map,.log,.txt" hidden>
           </div>
-          <p class="more-note">Searching by content finds photos, videos, voice notes, documents, databases and archives even when the folder list is gone. The original names are lost. The fingerprint (SHA-256) proves later that the disk copy was not changed. If you made the copy with YoImage, load its .map file so files that sat on unreadable sectors are marked.</p>
-          <p class="more-note hash-out" id="hash-out"></p>
+          <p class="more-note">Searching deeper finds photos, videos, voice notes and documents even when the folder list is gone. Their original names are lost.</p>
+          <details class="adv">
+            <summary>Advanced tools</summary>
+            <div class="more-actions">
+              <button class="btn btn-line" id="btn-hash" type="button">Fingerprint disk copy</button>
+              <button class="btn btn-line" id="btn-map" type="button">Load bad-sector map</button>
+              <input id="map-file" type="file" accept=".map,.log,.txt" hidden>
+            </div>
+            <p class="more-note">The fingerprint (SHA-256) proves later that the disk copy was not changed. If you made the copy with YoImage, load its .map file so files that sat on unreadable sectors are marked.</p>
+            <p class="more-note hash-out" id="hash-out"></p>
+          </details>
         </div>
 
         <div class="tablewrap">
@@ -260,17 +298,18 @@ yoimage /dev/sdX flash.img --hash      (Linux and Mac; on Windows use a number o
         <p class="sel" id="sel-text" aria-live="polite">No files selected</p>
         <fieldset class="dest" id="dest">
           <legend class="vh">Save as</legend>
-          <label id="dest-folder-l"><input type="radio" name="dest" value="folder"> A folder</label>
-          <label><input type="radio" name="dest" value="zip"> One ZIP file</label>
+          <label id="dest-folder-l"><input type="radio" name="dest" value="folder"> Save into a folder</label>
+          <label><input type="radio" name="dest" value="zip"> Save as one ZIP file</label>
         </fieldset>
         <button class="btn btn-gold" id="save" type="button" disabled>Save files</button>
-        <p class="warn">Save to a different drive than the damaged flash disk.</p>
+        <p class="warn">Save to a different drive than the one you are recovering from, or you may overwrite the files you want back.</p>
       </div>
     </div>
   </main>
 
   <footer class="wrap foot">
-    <p>YoRecover is free and open source. It reads the disk copy and never changes it. Files that were overwritten cannot be recovered by any software.</p>
+    <p class="foot-brand"><svg viewBox="0 0 64 64" width="20" height="20" aria-hidden="true"><path d="M12 6h40a8 8 0 0 1 8 8v24a8 8 0 0 1-8 8H31L16 58V46h-4a8 8 0 0 1-8-8V14a8 8 0 0 1 8-8z" fill="#d9a520"/><g fill="none" stroke="#0e3b2e" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><polyline points="24,17 15,26 24,35"/><polyline points="40,17 49,26 40,35"/><line x1="35" y1="15" x2="29" y2="37"/></g></svg><span>Made by <strong>SayMyTech Developers</strong></span></p>
+    <p>YoRecover is free and open source. It only reads the drive you scan and never changes it. Files that were overwritten cannot be recovered by any software.</p>
   </footer>
 
   <div class="update" id="update" hidden>

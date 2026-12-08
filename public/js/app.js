@@ -43,14 +43,14 @@ const COND_CLASS = { good: 'good', check: 'check', deleted: 'deleted', deletedch
 const isLost = (it) => it.cond === 'lost' || it.cond === 'unsupported';
 
 const PHASE = {
-  volumes: 'Searching the disk for a file system',
+  volumes: 'Looking for your files on the drive',
   folders: 'Looking for lost folders',
-  ntfs: 'Reading the NTFS file table',
-  ext4: 'Reading the Linux folders',
-  ext4journal: 'Reading the Linux journal for deleted files',
-  scan: 'Scanning the disk for photos and documents',
+  ntfs: 'Reading the list of files on the drive',
+  ext4: 'Reading the list of files on the drive',
+  ext4journal: 'Looking for deleted files',
+  scan: 'Searching the drive for photos and documents',
   check: 'Checking what was found',
-  hash: 'Fingerprinting the disk copy',
+  hash: 'Creating a fingerprint of the disk copy',
 };
 
 const state = {
@@ -80,6 +80,17 @@ function friendly(e) {
 }
 
 function setStatus(text) { $('#status').textContent = text; }
+
+/** The progress bar on the desktop app: 1 Choose, 2 Scan, 3 Pick files, 4 Save. 5 = everything done. */
+function setStep(n) {
+  for (const li of document.querySelectorAll('#steps li')) {
+    const k = Number(li.dataset.step);
+    li.classList.toggle('done', k < n);
+    li.classList.toggle('current', k === n);
+    if (k === n) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
+    li.querySelector('.num').textContent = k < n ? '\u2713' : String(k);
+  }
+}
 
 // -- the disk map ----------------------------------------------------------------------------
 
@@ -410,8 +421,8 @@ function updateSummary() {
   const deleted = state.items.filter((i) => i.deleted).length;
   const clauses = [];
   if (named && !content) clauses.push(total === 1 ? 'it has its original name and folder' : 'all have their original names and folders');
-  else if (!named) clauses.push(total === 1 ? 'it was found by content' : 'all were found by content');
-  else clauses.push(`${named} have their original names and folders`, `${content} were found by content`);
+  else if (!named) clauses.push(total === 1 ? 'it was found without its name' : 'all were found without their names');
+  else clauses.push(`${named} have their original names and folders`, `${content} were found without their names`);
   if (deleted) clauses.push(`${deleted} ${deleted === 1 ? 'is' : 'are'} deleted`);
   let text = total ? `${total} ${total === 1 ? 'file' : 'files'} found: ${clauses.join('; ')}.` : '';
   if (state.dupes) text += ` ${state.dupes} more matched files that already have names.`;
@@ -424,6 +435,13 @@ function updateSelectionUI() {
   for (const id of state.selected) bytes += state.items[id].size;
   $('#sel-text').textContent = n ? `${n} ${n === 1 ? 'file' : 'files'} selected, ${E.formatBytes(bytes)}` : 'No files selected';
   $('#save').disabled = !n || state.busy || state.saving;
+  $('#save').textContent = n ? `Save ${n} ${n === 1 ? 'file' : 'files'}` : 'Save files';
+  const hint = $('#next-hint');
+  if (state.busy || !state.items.length) hint.hidden = true;
+  else {
+    hint.hidden = false;
+    hint.textContent = n ? 'Good. Now press the gold Save button at the bottom of the screen.' : 'Tick the boxes next to the files you want back. The tabs above the list jump to Photos or Documents.';
+  }
 
   const selectable = state.filtered.filter((i) => !isLost(i));
   const chosen = selectable.filter((i) => state.selected.has(i.id)).length;
@@ -508,6 +526,7 @@ function runJob(fn) {
 
 function afterJob() {
   noteBadSectors();
+  if (!state.saving) setStep(3);
   $('#results').hidden = false;
   $('#savebar').hidden = state.items.length === 0;
   updateSummary();
@@ -650,6 +669,7 @@ async function openFile(file, disk, opts = {}) {
   state.file = file;
   state.disk = disk || null;
   state.focus = opts.focus || null;
+  setStep(2);
   if (state.focus === 'bin') state.filter = 'recycle';          // results open on the Recycle Bin tab
   $('#bad-note').hidden = true;
   $('#btn-image').hidden = !(disk && disk.isDrive);
@@ -818,6 +838,7 @@ async function refreshPhone() {
 
 const VIEWS = ['home', 'drives', 'bin', 'phone'];
 function showView(name) {
+  setStep(1);
   for (const v of VIEWS) $('#view-' + v).hidden = v !== name;
   if (name === 'drives') refreshDrives();
   if (name === 'bin') refreshBin();
@@ -1102,6 +1123,7 @@ function showSaveDialog(title) {
 
 async function runSave(items, method) {
   if (state.saving || !items.length) return;
+  setStep(4);
   const total = items.reduce((a, i) => a + i.size, 0);
   let sink;
   try {
@@ -1158,6 +1180,7 @@ async function runSave(items, method) {
   state.saving = false;
   state.saveCtrl = null;
   $('#sv-title').textContent = fatal ? 'Saving stopped' : stopped ? 'Saving stopped' : 'Files saved';
+  setStep(fatal || stopped ? 3 : 5);
   $('#sv-line').textContent = '';
   $('#sv-prog').value = 100;
   const out = $('#sv-result');
@@ -1185,7 +1208,7 @@ async function runSave(items, method) {
     for (const r of bad.slice(0, 50)) ul.append(el('li', null, `${r.it.name}: ${r.it.health.reason}`));
     out.append(ul);
   }
-  out.append(el('p', null, 'recovery_report.csv lists every file with a SHA-256 fingerprint, and recovery_summary.txt describes this recovery.'));
+  out.append(el('p', null, 'A report was saved with your files. recovery_report.csv lists every file, and recovery_summary.txt describes this recovery.'));
   $('#sv-cancel').hidden = true;
   $('#sv-done').hidden = false;
   $('#sv-done').focus();

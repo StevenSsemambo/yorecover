@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="SayMyTech Developers">
+  <path d="M12 6h40a8 8 0 0 1 8 8v24a8 8 0 0 1-8 8H31L16 58V46h-4a8 8 0 0 1-8-8V14a8 8 0 0 1 8-8z" fill="#d9a520"/>
+  <g fill="none" stroke="#0e3b2e" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="24,17 15,26 24,35"/>
+    <polyline points="40,17 49,26 40,35"/>
+    <line x1="35" y1="15" x2="29" y2="37"/>
+  </g>
+</svg>

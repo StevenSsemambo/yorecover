@@ -477,3 +477,71 @@ dialog::backdrop { background: rgba(5, 20, 14, .65); }
 .phone-help p { margin: 0; color: #cfe0d6; font-size: .94rem; line-height: 1.45; }
 .view[hidden] { display: none; }
 .check-light { display: inline-flex; align-items: center; gap: .5rem; font-size: .95rem; }
+
+/* ---------- SayMyTech Developers branding ---------- */
+.top .by { margin: 0 auto 0 -.2rem; font-size: .82rem; letter-spacing: .02em; color: #cfe0d6; opacity: .85; }
+@media (max-width: 34rem) { .top .by { display: none; } }
+
+.foot-brand { display: flex; align-items: center; gap: .5rem; margin-bottom: .6rem !important; color: var(--ink); }
+.foot-brand svg { flex: none; }
+
+/* the launch screen */
+html.no-splash .splash { display: none; }
+.splashing .board, .splashing main, .splashing .foot { visibility: hidden; }
+.splash {
+  position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center;
+  background: radial-gradient(ellipse at 50% 38%, #17503f 0%, var(--mask) 62%); color: var(--silk);
+  transition: opacity .4s ease;
+}
+.splash.leaving { opacity: 0; pointer-events: none; }
+.splash-in { display: grid; justify-items: center; gap: .4rem; padding: 1.5rem; text-align: center; }
+.splash-mark { width: 104px; height: 104px; }
+.sm-bubble { transform-origin: 50% 60%; animation: sm-pop .6s cubic-bezier(.2, .9, .3, 1.25) both; }
+.sm-code { stroke-dasharray: 1; stroke-dashoffset: 1; animation: sm-draw .45s ease-out .45s forwards; }
+.sm-d2 { animation-delay: .65s; }
+.sm-d3 { animation-delay: .85s; }
+.splash-co { margin: .7rem 0 0; font-family: var(--font-display); font-weight: 700; line-height: 1; animation: sp-up .6s ease .5s both; }
+.splash-co span { display: block; font-size: clamp(2.1rem, 8vw, 3.1rem); letter-spacing: .01em; }
+.splash-co small { display: block; margin-top: .45rem; font-size: clamp(.8rem, 2.6vw, 1rem); letter-spacing: .42em; text-indent: .42em; text-transform: uppercase; color: var(--pad); }
+.splash-presents { margin: 1.2rem 0 0; font-size: .85rem; letter-spacing: .22em; text-indent: .22em; text-transform: uppercase; opacity: .7; animation: sp-up .5s ease 1s both; }
+.splash-app { display: flex; align-items: center; gap: .75rem; margin-top: .3rem; animation: sp-up .6s ease 1.15s both; }
+.splash-app img { border-radius: 12px; }
+.splash-app strong { font-family: var(--font-display); font-size: 1.9rem; }
+.splash-tag { margin: .1rem 0 0; opacity: .88; animation: sp-up .6s ease 1.35s both; }
+.splash-bar { width: min(16rem, 70vw); height: 4px; margin-top: 1.5rem; overflow: hidden; border-radius: 2px; background: rgba(255, 255, 255, .18); }
+.splash-bar i { display: block; width: 100%; height: 100%; background: var(--pad); transform-origin: left; animation: sp-fill 2.3s linear both; }
+.splash-load { margin: .3rem 0 0; font-size: .8rem; opacity: .65; }
+.splash-skip {
+  position: absolute; top: max(1rem, env(safe-area-inset-top)); right: 1rem; padding: .45rem 1rem; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, .35); border-radius: 99px; background: transparent; color: var(--silk); font: inherit; font-size: .9rem;
+}
+.splash-skip:hover { background: rgba(255, 255, 255, .1); }
+.splash-skip:focus-visible { outline: 3px solid var(--pad); outline-offset: 3px; }
+@keyframes sm-pop { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: scale(1); } }
+@keyframes sm-draw { to { stroke-dashoffset: 0; } }
+@keyframes sp-up { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes sp-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .splash, .splash * { animation: none !important; transition: none !important; }
+  .sm-code { stroke-dashoffset: 0; }
+  .splash-bar i { transform: none; }
+}
+
+/* ---------- guided steps ---------- */
+.steps { display: none; flex-wrap: wrap; align-items: center; gap: .45rem; margin: 1.1rem 0 0; padding: 0; list-style: none; }
+.is-desktop .steps { display: flex; }
+.steps li {
+  display: flex; align-items: center; gap: .5rem; padding: .3rem .85rem .3rem .35rem; border: 1px solid rgba(255, 255, 255, .24);
+  border-radius: 99px; color: #cfe0d6; font-weight: 600; font-size: .95rem;
+}
+.steps .num { display: grid; place-items: center; width: 1.65rem; height: 1.65rem; border-radius: 50%; background: rgba(255, 255, 255, .14); font-size: .85rem; }
+.steps li.current { border-color: var(--pad); background: var(--pad); color: var(--pad-ink); }
+.steps li.current .num { background: var(--mask); color: var(--pad); }
+.steps li.done { border-color: var(--pad); color: var(--silk); }
+.steps li.done .num { background: var(--pad); color: var(--pad-ink); }
+
+/* ---------- results: next step, advanced tools ---------- */
+.next-hint { margin: .7rem 0 0; padding: .6rem .9rem; max-width: 62ch; border-left: 4px solid var(--pad); background: #fdf6e3; color: var(--ink); font-weight: 600; }
+.adv { margin-top: .7rem; }
+.adv > summary { cursor: pointer; font-weight: 600; color: var(--link); padding: .3rem 0; }
+.adv > summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; border-radius: 3px; }
