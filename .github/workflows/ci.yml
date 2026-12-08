@@ -56,3 +56,26 @@ jobs:
           sudo apt-get install -y fuse3 python3-pip || true
           pip install --break-system-packages mfusepy || pip install mfusepy || true
           node --test desktop/test/realerr.test.js
+
+  # The real desktop app, on a loop device made from the FAT32 and NTFS test images (which stand in for a USB stick):
+  # lists the drive, scans it, saves files, makes a disk copy, continues a half-finished copy. Catches interface changes
+  # that break the desktop app, which the unit tests cannot see.
+  desktop-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: desktop
+      - run: npm run prepare-app
+        working-directory: desktop
+      - name: Run the app against a loop device (FAT32, then NTFS)
+        working-directory: desktop
+        run: |
+          sudo apt-get install -y xvfb unzip >/dev/null
+          for img in fat32 ntfs; do
+            echo "== $img"
+            sudo -E env "PATH=$PATH" FR_IMAGE=$img YORECOVER_ALLOW_LOOP=1 xvfb-run -a node test/e2e.cjs
+          done
