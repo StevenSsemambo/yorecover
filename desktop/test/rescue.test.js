@@ -317,7 +317,8 @@ const yoDir = path.join(__dirname, '..', '..', 'native', 'yoimage');
 let yoBin = null;
 try {
   if (spawnSync('go', ['version']).status === 0) {
-    yoBin = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fr-yo-')), 'yoimage');
+    // On Windows `go build -o name` does not add .exe, and Node cannot launch a file without it.
+    yoBin = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fr-yo-')), process.platform === 'win32' ? 'yoimage.exe' : 'yoimage');
     execFileSync('go', ['build', '-o', yoBin, '.'], { cwd: yoDir, stdio: 'pipe' });
   }
 } catch { yoBin = null; }
@@ -333,7 +334,7 @@ for (const sc of [
     await fsp.writeFile(src, disk);
     const spec = sc.bad.map(([a, b]) => `${a}+${b}`).join(',');
     const r = spawnSync(yoBin, [src, outGo, '--simulate-bad', spec], { encoding: 'utf8' });
-    assert.ok(r.status === 0 || r.status === 2, r.stderr);
+    assert.ok(r.status === 0 || r.status === 2, `YoImage exited with status ${r.status}${r.error ? ` (could not start: ${r.error.message})` : ''}: ${r.stderr}`);
     const js = await run(new FakeDrive(disk, sc.bytes), { opts: { block: 1024 * 1024, minSkip: 64 * 1024, maxSkip: 64 * 1024 * 1024 } });
     assert.ok((await fsp.readFile(outGo)).equals(js.image), 'identical image');
     const goMap = RescueMap.parse(await fsp.readFile(outGo + '.map', 'utf8'), disk.length);
