@@ -372,6 +372,38 @@ dialog::backdrop { background: rgba(5, 20, 14, .65); }
 .sv-result p { margin: .5rem 0 0; }
 .sv-result ul { margin: .4rem 0 0; padding-left: 1.2rem; max-height: 9rem; overflow: auto; }
 
+
+/* ---- make this drive work again ---- */
+#repair-dlg { max-width: 38rem; }
+.rp-body { padding: 0 1.25rem; }
+.rp-body p { margin: .75rem 0 0; }
+.rp-drive { font-weight: 700; overflow-wrap: anywhere; }
+.rp-step { margin-top: 1.1rem; }
+.rp-step h3 { margin: 0 0 .5rem; font-size: 1.02rem; }
+.rp-tag { font-weight: 400; font-size: .85rem; color: var(--ink-2); margin-left: .4rem; }
+.rp-lines { margin: .6rem 0 0; padding-left: 1.2rem; }
+.rp-lines li { margin-top: .25rem; }
+.rp-lines li.bad { color: var(--bad); font-weight: 600; }
+.rp-lines li.good { font-weight: 600; }
+.rp-opt { display: flex; gap: .6rem; align-items: flex-start; margin-top: .5rem; }
+.rp-opt input { margin-top: .3rem; }
+.rp-select { display: grid; gap: .3rem; }
+.rp-select select { font: inherit; padding: .5rem; max-width: 100%; }
+.rp-warn { margin-top: 1.25rem; padding: .85rem 1rem; border: 2px solid var(--bad); border-radius: .4rem; }
+.rp-warn p { margin: 0; }
+.rp-ack { display: flex; gap: .6rem; align-items: flex-start; margin-top: .75rem; }
+.rp-ack input { margin-top: .3rem; }
+.rp-word { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin-top: .75rem; }
+.rp-word input { font: inherit; padding: .45rem .6rem; width: 8rem; letter-spacing: .12em; text-transform: uppercase; }
+#rp-hprog, #rp-prog { width: 100%; margin-top: .7rem; }
+.rp-line { min-height: 1.5em; overflow-wrap: anywhere; }
+.rp-note { color: var(--ink-2); font-size: .92rem; }
+#rp-c h3 { margin: .5rem 0 0; font-size: 1.15rem; }
+#repair-dlg .dlg-foot { position: sticky; bottom: 0; margin-top: 1rem; background: var(--surface); border-top: 1px solid color-mix(in srgb, var(--ink) 14%, transparent); }
+.btn-danger { background: var(--bad); color: #fff; border-color: var(--bad); }
+.btn-danger:hover:not([disabled]) { filter: brightness(1.08); }
+.btn[disabled] { opacity: .5; cursor: not-allowed; }
+
 /* ---- narrow screens ---- */
 
 @media (max-width: 40rem) {

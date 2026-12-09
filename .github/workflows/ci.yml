@@ -49,7 +49,7 @@ jobs:
         with:
           node-version: 22
       - name: Desktop app unit tests (drive lists, sector-aligned reads, safe writer, the multi-pass disk copy and its map)
-        run: node --test desktop/test/desktop.test.js desktop/test/rescue.test.js
+        run: node --test desktop/test/desktop.test.js desktop/test/rescue.test.js desktop/test/repair.test.js
       # Real kernel read errors (EIO) from a FUSE file, run through the real copy. Skips itself if FUSE cannot be set up.
       - name: Disk copy against real I/O errors
         run: |

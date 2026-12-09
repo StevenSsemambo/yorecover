@@ -14,6 +14,7 @@ const { listDrives, listPhones, isOnSourceDrive } = require('./drives.cjs');
 const { AlignedReader, SliceReader, MAX_READ } = require('./rawdisk.cjs');
 const { rescue, openCopyTarget, writeMapFile, FINISHED } = require('./rescue.cjs');
 const { openUnique, OutFile } = require('./writer.cjs');
+const repair = require('./repair.cjs');
 
 const ORIGIN = 'app://yorecover';
 const WWW = path.join(__dirname, 'www');
@@ -35,6 +36,7 @@ const tokens = new Map();     // token -> { kind: 'folder'|'file'|'copy', path }
 const writers = new Map();    // id -> { out: OutFile, used }
 const usedNames = new Map();  // folder token -> Set of names used
 let imaging = null;
+let repairing = null;     // { ctrl } while a repair is running
 
 const newId = () => crypto.randomBytes(8).toString('hex');
 
@@ -68,6 +70,7 @@ handle('drives:list', async () => {
 
 // partId (optional): one partition of that drive, picked from the list made here. The window never names an offset.
 handle('drive:open', async (_e, drivePath, partId) => {
+  if (repairing) throw new Error('A drive repair is running. Wait for it to finish.');
   if (!lastDrives.length) lastDrives = await listDrives();
   const drive = lastDrives.find((d) => d.path === drivePath);
   if (!drive) throw Object.assign(new Error('That drive is no longer listed. Refresh the list.'), { code: 'GONE' });
@@ -191,6 +194,7 @@ handle('image:start', async (event, id) => {
   const d = disks.get(id);
   if (!d) throw new Error('The drive is not open.');
   if (imaging) throw new Error('A disk copy is already being made.');
+  if (repairing) throw new Error('A drive repair is running. Wait for it to finish.');
   const r = await dialog.showSaveDialog(win, {
     title: 'Save a copy of the drive as (to continue an earlier copy, choose the same file again)',
     defaultPath: 'flash-disk-copy.img', filters: [{ name: 'Disk copy', extensions: ['img'] }],
@@ -245,6 +249,75 @@ handle('image:start', async (event, id) => {
   if (failure) result.error = (permissionHint(failure).message || 'The drive stopped answering.');
   return result;
 });
+
+// -- making a drive work again (the only part of the app that writes to a drive) ----------------------------------
+// The window can only name a drive it has already opened (by id). Before anything is erased the drive is listed again
+// and checked against what the person was shown, the typed word is checked here too, and repair.cjs refuses anything
+// that is not a removable flash disk or memory card.
+
+const allowLoop = () => process.env.YORECOVER_ALLOW_LOOP === '1';
+const repairBusy = () => (imaging ? 'A disk copy is being made. Wait for it to finish first.' : repairing ? 'A repair is already running.' : '');
+
+function knownDrive(id) {
+  const d = disks.get(id);
+  if (!d || !d.drive) throw Object.assign(new Error('Only a drive can be repaired, not a disk copy.'), { code: 'REFUSED' });
+  return d.drive;
+}
+
+handle('repair:info', async (_e, id) => {
+  let drive;
+  try { drive = knownDrive(id); } catch (e) { return { eligible: false, reason: e.message }; }
+  try {
+    const t = repair.checkTarget(drive, drive, { platform: process.platform, allowLoop: allowLoop() });
+    const letters = (drive.mountpoints || []).filter((m) => /^[A-Za-z]:$/.test(m));
+    return { eligible: true, name: t.name, size: t.size, letters, fat32: t.size <= 32e9 + 1e9, platform: process.platform };
+  } catch (e) {
+    if (e.code === 'REFUSED') return { eligible: false, reason: e.message };
+    throw e;
+  }
+});
+
+handle('repair:health', async (event, id) => {
+  const drive = knownDrive(id);
+  repair.checkTarget(drive, drive, { platform: process.platform, allowLoop: allowLoop() });
+  let fh;
+  try { fh = await fsp.open(drive.path, 'r'); } catch (e) { throw permissionHint(e); }
+  try {
+    const reader = new AlignedReader(fh, drive.size, drive.sector);
+    const h = await repair.healthCheck(reader, { onProgress: (p) => event.sender.send('repair:progress', { stage: 'health', label: 'Checking the drive', pct: Math.round((p.done / p.total) * 100) }) });
+    return { ...h, lines: repair.describeHealth(h) };
+  } catch (e) { throw permissionHint(e); } finally { await fh.close().catch(() => {}); }
+});
+
+handle('repair:run', async (event, id, opts) => {
+  const o = opts || {};
+  if (o.confirm !== 'ERASE') throw Object.assign(new Error('Type ERASE to confirm.'), { code: 'REFUSED' });
+  const known = knownDrive(id);
+  const busy = repairBusy();
+  const fresh = (await listDrives()).find((x) => x.path === known.path);
+  const target = repair.checkTarget(known, fresh, { platform: process.platform, allowLoop: allowLoop(), busy });
+  const mode = o.mode === 'thorough' ? 'thorough' : 'quick';
+  const fsName = repair.chooseFs(target.size, o.fs);
+  const ctrl = new AbortController();
+  repairing = { ctrl };
+  // Let go of every handle we hold on this drive: the operating system will not erase a drive that is open.
+  for (const [did, d] of [...disks]) {
+    if (d.drive && d.drive.path === known.path) { disks.delete(did); await d.fh.close().catch(() => {}); }
+  }
+  try {
+    const res = await repair.repairDrive(target, { mode, fs: fsName, signal: ctrl.signal, onProgress: (p) => event.sender.send('repair:progress', p) });
+    return { ...res, name: target.name };
+  } catch (e) {
+    if (e.code === 'REPAIR_FAILED') throw Object.assign(new Error(e.message + ' ' + e.state), { code: e.code });   // say what condition the drive is in
+    throw e;
+  } finally {
+    repairing = null;
+    lastDrives = [];
+  }
+});
+
+handle('repair:cancel', async () => { if (repairing) repairing.ctrl.abort(); return true; });
+
 handle('image:cancel', async () => { if (imaging) imaging.abort(); return true; });
 
 // -- window and the bundled app -------------------------------------------------------------------------------

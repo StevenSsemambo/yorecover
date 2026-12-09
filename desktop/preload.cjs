@@ -22,6 +22,15 @@ contextBridge.exposeInMainWorld('yorecoverDesktop', {
     ipcRenderer.on('image:progress', h);
     return () => ipcRenderer.removeListener('image:progress', h);
   },
+  repairInfo: (id) => call('repair:info', id),
+  repairHealth: (id) => call('repair:health', id),
+  repairRun: (id, opts) => call('repair:run', id, opts),
+  repairCancel: () => call('repair:cancel'),
+  onRepairProgress: (fn) => {
+    const h = (_e, p) => fn(p);
+    ipcRenderer.on('repair:progress', h);
+    return () => ipcRenderer.removeListener('repair:progress', h);
+  },
   pickFolder: (driveId) => call('pick:folder', driveId),
   pickSaveFile: (name, kind, driveId) => call('pick:file', name, kind, driveId),
   writeOpen: (token, parts) => call('write:open', token, parts),

@@ -561,6 +561,7 @@ function afterJob() {
   render();
   scheduleMap();
   pumpChecks();
+  updateRepairNudge();
   if (!$('#status').textContent) {
     setStatus(state.items.length ? `Found ${state.items.length} ${state.items.length === 1 ? 'file' : 'files'}. Choose what to save below.` : 'No files were found in this disk copy.');
   }
@@ -704,6 +705,7 @@ async function openFile(file, disk, opts = {}) {
   $('#sort').value = state.sort;
   $('#bad-note').hidden = true;
   $('#btn-image').hidden = !(disk && disk.isDrive);
+  refreshRepairButton(disk);
   $('#btn-usecopy').hidden = true;
   $('#drive-empty').hidden = true;
   $('#drive-loaded').hidden = false;
@@ -961,6 +963,115 @@ async function imageDrive() {
   }
 }
 
+// ---- make this drive work again (desktop only; the only part that writes to a drive) ----
+
+async function refreshRepairButton(disk) {
+  $('#btn-repair').hidden = true;
+  $('#repair-nudge').hidden = true;
+  state.repair = null;
+  if (!D || !D.repairInfo || !disk || !disk.isDrive) return;
+  try {
+    const info = await D.repairInfo(disk.id);
+    if (state.disk !== disk) return;                       // the person moved on while we asked
+    state.repair = info;
+    $('#btn-repair').hidden = !info.eligible;
+    updateRepairNudge();
+  } catch { /* the button stays hidden */ }
+}
+
+// Shown only once a search has finished and found nothing: the moment someone starts to wonder if the drive is dead.
+function updateRepairNudge() {
+  $('#repair-nudge').hidden = !(state.repair && state.repair.eligible && !state.busy && !$('#results').hidden && !state.items.length);
+}
+
+function repairReady() {
+  const running = state.repairRunning;
+  $('#rp-go').disabled = running || !($('#rp-ack').checked && $('#rp-word').value === 'ERASE');
+}
+
+function openRepair() {
+  const info = state.repair;
+  if (!info || !info.eligible || state.busy) return;
+  const dlg = $('#repair-dlg');
+  $('#rp-a').hidden = false; $('#rp-b').hidden = true; $('#rp-c').hidden = true;
+  $('#rp-drive').textContent = `${info.name} · ${E.formatBytes(info.size)}` + (info.letters.length ? ` · ${info.letters.join(', ')}` : '');
+  $('#rp-hlines').replaceChildren(); $('#rp-hprog').hidden = true;
+  $('#rp-ack').checked = false; $('#rp-word').value = '';
+  $('#rp-fs').querySelector('option[value=fat32]').disabled = !info.fat32;
+  $('#rp-fs').value = 'exfat';
+  document.querySelector('input[name=rp-mode][value=quick]').checked = true;
+  $('#rp-go').hidden = false; $('#rp-cancel').hidden = false; $('#rp-close').hidden = false;
+  $('#rp-stop').hidden = true; $('#rp-done').hidden = true; $('#rp-health').disabled = false;
+  state.repairRunning = false;
+  repairReady();
+  dlg.showModal();
+}
+
+async function repairHealth() {
+  if (!state.disk || state.repairRunning) return;
+  const list = $('#rp-hlines');
+  $('#rp-health').disabled = true;
+  $('#rp-hprog').hidden = false; $('#rp-hprog').value = 0;
+  list.replaceChildren(el('li', null, 'Checking…'));
+  const off = D.onRepairProgress((p) => { if (p.stage === 'health') $('#rp-hprog').value = p.pct; });
+  try {
+    const h = await D.repairHealth(state.disk.id);
+    list.replaceChildren(...h.lines.map((t, i) => el('li', i === 0 && h.verdict !== 'good' ? 'bad' : i === 0 ? 'good' : null, t)));
+  } catch (e) {
+    list.replaceChildren(el('li', 'bad', e.message || 'The drive could not be checked.'));
+  } finally {
+    off();
+    $('#rp-hprog').hidden = true;
+    $('#rp-health').disabled = false;
+  }
+}
+
+async function runRepair() {
+  if (!state.disk || state.repairRunning || $('#rp-word').value !== 'ERASE' || !$('#rp-ack').checked) return;
+  const mode = document.querySelector('input[name=rp-mode]:checked').value;
+  const opts = { confirm: 'ERASE', mode, fs: $('#rp-fs').value };
+  state.repairRunning = true;
+  $('#rp-a').hidden = true; $('#rp-b').hidden = false; $('#rp-c').hidden = true;
+  $('#rp-go').hidden = true; $('#rp-cancel').hidden = true; $('#rp-close').hidden = true;
+  $('#rp-prog').value = 0; $('#rp-line').textContent = 'Starting…';
+  const off = D.onRepairProgress((p) => {
+    if (p.stage === 'health') return;
+    $('#rp-prog').value = p.pct;
+    $('#rp-line').textContent = p.label;
+    $('#rp-stop').hidden = p.stage !== 'test';
+  });
+  let title, lines, bad = false;
+  try {
+    const r = await D.repairRun(state.disk.id, opts);
+    if (r.ok) {
+      title = 'Your drive is ready';
+      lines = [...r.health.lines, r.mount ? `It is now drive ${r.mount.replace(/\\$/, '')}. Unplug it and plug it back in once before using it.` : 'Unplug it and plug it back in before using it.'];
+    } else {
+      title = 'The drive was set up, but it failed the test';
+      bad = true; lines = r.health.lines;
+    }
+  } catch (e) {
+    bad = true;
+    if (e && e.name === 'AbortError') { title = 'You stopped the test'; lines = ['The drive was erased and set up, but it was not fully tested. Do not trust it with important files yet.']; }
+    else { title = 'The repair did not finish'; lines = [(e && e.message) || 'Something went wrong.']; }
+  } finally {
+    off();
+    state.repairRunning = false;
+  }
+  $('#rp-b').hidden = true; $('#rp-c').hidden = false;
+  $('#rp-stop').hidden = true;
+  $('#rp-result-title').textContent = title;
+  $('#rp-result-lines').replaceChildren(...lines.map((t) => el('li', bad ? 'bad' : null, t)));
+  $('#rp-done').hidden = false;
+}
+
+async function closeRepair() {
+  const dlg = $('#repair-dlg');
+  const done = !$('#rp-c').hidden;
+  dlg.close();
+  if (done) await backToDrives();                          // the drive's handles were released by the repair; start fresh
+}
+
 async function useCopy() {
   if (!state.copy) return;
   const r = state.copy;
@@ -975,6 +1086,16 @@ if (D) {
   for (const b of document.querySelectorAll('[data-go]')) b.addEventListener('click', () => showView(b.dataset.go === 'home' ? 'home' : b.dataset.go));
   $('#btn-back').addEventListener('click', backToDrives);
   $('#btn-image').addEventListener('click', imageDrive);
+  $('#btn-repair').addEventListener('click', openRepair);
+  $('#rp-health').addEventListener('click', repairHealth);
+  $('#rp-go').addEventListener('click', runRepair);
+  $('#rp-stop').addEventListener('click', () => D.repairCancel());
+  $('#rp-cancel').addEventListener('click', closeRepair);
+  $('#rp-close').addEventListener('click', closeRepair);
+  $('#rp-done').addEventListener('click', closeRepair);
+  $('#rp-ack').addEventListener('change', repairReady);
+  $('#rp-word').addEventListener('input', (e) => { e.target.value = e.target.value.toUpperCase(); repairReady(); });
+  $('#repair-dlg').addEventListener('cancel', (e) => { if (state.repairRunning) e.preventDefault(); });
   $('#btn-usecopy').addEventListener('click', useCopy);
   showView('home');
 }

@@ -10,7 +10,7 @@
   "scripts": {
     "prepare-app": "node scripts/prepare.cjs",
     "start": "node scripts/prepare.cjs && electron .",
-    "test": "node --test test/desktop.test.js test/rescue.test.js",
+    "test": "node --test test/desktop.test.js test/rescue.test.js test/repair.test.js",
     "e2e": "node scripts/prepare.cjs && xvfb-run -a node test/e2e.cjs",
     "dist:win": "node scripts/prepare.cjs && electron-builder --win --x64",
     "dist:linux": "node scripts/prepare.cjs && electron-builder --linux --x64",

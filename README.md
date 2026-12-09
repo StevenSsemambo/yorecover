@@ -42,6 +42,16 @@ NTFS notes: files compressed or encrypted by Windows (EFS, BitLocker) are listed
 - **Load bad-sector map.** Give YoRecover the `.map` file (YoImage's or GNU ddrescue's) and every file that sat on unreadable sectors is marked *damaged*, instead of looking fine.
 - **Recovery Advisor.** Before you look at any file, a card says what to expect and why: whether a readable file system was found, whether the disk is encrypted (BitLocker, LUKS), blank or erased (what TRIM, wiping and factory resets leave), unreadable, or just looks like random data. It describes what the disk looks like. It never promises.
 
+## Making a drive work again (desktop app)
+
+After a recovery, or when nothing could be recovered, **Make this drive work again** erases a flash disk or memory card, sets it up fresh (exFAT, or FAT32 up to 32 GB) and tests that it stores data correctly. It does not bring files back, and it is the only part of YoRecover that writes to a drive, so it is built to be hard to use by mistake:
+
+- Only removable USB drives and memory cards up to 1 TB. Never the system disk, Disk 0, or a drive whose identity changed since you chose it (it is listed again and compared just before anything is erased).
+- A checkbox ("I have saved the files I need, or I have given up on recovering them") and typing `ERASE`. The word is checked again in the app's main process, not only on the screen.
+- The erasing is done by the operating system's own storage tools (PowerShell storage commands on Windows, `wipefs`, `parted` and `mkfs` on Linux). YoRecover never writes raw sectors. The Windows script repeats the system-disk and size checks itself.
+- **Check the drive** reads about 160 spread-out spots (read-only) and says whether the drive answers, how fast, and whether it looks wiped.
+- After setting up, a **write-and-read test** writes unique blocks, empties the computer's cache by taking the disk offline and online (Windows) or remounting (Linux), and reads them back. The quick test uses a small amount of data. The thorough test (a full format on Windows, and the whole free space on both) catches worn flash disks and fake-capacity ones that silently wrap around. A drive that fails is reported as failing, not as ready.
+
 ## Checking and proving what you recovered
 
 - **Integrity check.** Rows on screen are checked in the background. Formats that carry their own checksums are verified exactly (PNG chunks, every file inside a ZIP/DOCX/XLSX/PPTX, 7-Zip headers, Ogg pages). Pictures must also open and display, and JPEGs with blanked-out stretches are flagged. Each file shows *Checked: intact* or *Checked: damaged*; files that cannot be checked automatically say nothing rather than guess.
@@ -121,6 +131,8 @@ python/            the original command-line tool (also useful for making disk c
 - OpenDocument files found by content are saved as `.odf`; rename to `.odt`, `.ods` or `.odp`.
 - Not yet tested on physical USB sticks. The desktop app is tested end to end on a Linux loop device (FAT32 and NTFS). Its Windows drive listing and administrator prompt are written to Microsoft's documented behaviour but have never been run on Windows.
 - The desktop app's disk copy uses the same multi-pass method as YoImage (healthy parts first, damaged parts approached gradually, trimming, one retry pass, a map, and continuing after a stop). Tested against simulated failing drives, identical to YoImage's results on them, and against real Linux kernel read errors. Not yet tested on a real failing drive or on Windows. For many retries, use YoImage. Scanning a failing drive directly (without copying first) still skips ahead over bad stretches, so copy a failing drive first.
+
+- "Make this drive work again" is tested with the operating-system tools replaced by recorders (the command order, the safety refusals, failures at every step, a simulated fake-capacity drive). It has not been run against a real flash disk on Windows. Try it first on a drive you do not mind erasing.
 
 ## Licenses
 

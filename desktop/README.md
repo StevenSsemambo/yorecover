@@ -62,3 +62,8 @@ itself at start-up. The GitHub workflow `.github/workflows/desktop.yml` builds o
 - The page cannot name a file path. Drives come from the list the app made, and save places are picked in the system dialogs and passed back as tokens.
 - Drives are opened read-only, and every read is widened to whole sectors (a raw-disk requirement on Windows).
 - Names from the disk are cleaned again before writing; nothing is overwritten and nothing can leave the chosen folder.
+
+
+## Make this drive work again
+
+Under a scanned drive, **Make this drive work again** erases and sets up a flash disk or memory card, then tests it (see the main README). In the code: `repair.cjs` decides who may be erased (`checkTarget`), builds the Windows and Linux commands, runs the read-only health check and the write-and-read test, and `main.cjs` exposes it as `repair:info`, `repair:health`, `repair:run` and `repair:cancel`. The window can only name a drive it has already opened; the drive is listed again and compared before anything is erased; the word `ERASE` is checked in the main process. Tests: `test/repair.test.js`.

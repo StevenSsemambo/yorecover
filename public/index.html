@@ -14,6 +14,58 @@
   <link rel="preload" href="fonts/chakra-petch-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/app.css">
   <script src="js/splash.js"></script>
+  <dialog id="repair-dlg" aria-labelledby="rp-title">
+    <div class="dlg-head">
+      <h2 id="rp-title">Make this drive work again</h2>
+      <button class="btn btn-quiet-dark" id="rp-close" type="button">Close</button>
+    </div>
+    <div class="rp-body">
+      <section id="rp-a">
+        <p class="rp-drive" id="rp-drive"></p>
+        <p>This sets the drive up fresh, so your computer can use it again, and then tests that it stores data correctly. It does <strong>not</strong> bring files back. Try recovering your files first.</p>
+        <div class="rp-step">
+          <h3>1. Check the drive <span class="rp-tag">safe: it only reads</span></h3>
+          <button class="btn btn-line" id="rp-health" type="button">Check the drive</button>
+          <progress id="rp-hprog" max="100" value="0" hidden></progress>
+          <ul class="rp-lines" id="rp-hlines" aria-live="polite"></ul>
+        </div>
+        <div class="rp-step">
+          <h3>2. Choose how thorough</h3>
+          <label class="rp-opt"><input type="radio" name="rp-mode" value="quick" checked> <span><strong>Quick</strong> (a few minutes). Sets the drive up and tests it with a small amount of data.</span></label>
+          <label class="rp-opt"><input type="radio" name="rp-mode" value="thorough"> <span><strong>Thorough</strong> (can take an hour or more). Tests the whole drive. Best for a drive that has failed before.</span></label>
+          <label class="rp-opt rp-select">Works with
+            <select id="rp-fs">
+              <option value="exfat">Windows, Mac, Linux and Android (exFAT, recommended)</option>
+              <option value="fat32">Older devices such as TVs and car radios (FAT32, up to 32 GB)</option>
+            </select>
+          </label>
+        </div>
+        <div class="rp-warn" role="alert">
+          <p><strong>This erases everything on this drive and cannot be undone.</strong></p>
+          <label class="rp-ack"><input type="checkbox" id="rp-ack"> <span>I have saved the files I need, or I have given up on recovering them.</span></label>
+          <label class="rp-word">Type <strong>ERASE</strong> to confirm
+            <input id="rp-word" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="5">
+          </label>
+        </div>
+      </section>
+      <section id="rp-b" hidden>
+        <progress id="rp-prog" max="100" value="0"></progress>
+        <p class="rp-line" id="rp-line" aria-live="polite"></p>
+        <p class="rp-note">Keep the drive plugged in. Do not close this window.</p>
+      </section>
+      <section id="rp-c" hidden>
+        <h3 id="rp-result-title"></h3>
+        <ul class="rp-lines" id="rp-result-lines"></ul>
+      </section>
+    </div>
+    <div class="dlg-foot">
+      <button class="btn btn-line" id="rp-stop" type="button" hidden>Stop the test</button>
+      <button class="btn btn-line" id="rp-cancel" type="button">Cancel</button>
+      <button class="btn btn-danger" id="rp-go" type="button" disabled>Erase and repair</button>
+      <button class="btn btn-gold" id="rp-done" type="button" hidden>Done</button>
+    </div>
+  </dialog>
+
   <noscript><style>#splash { display: none !important; } .splashing .board, .splashing main, .splashing .foot { visibility: visible !important; }</style></noscript>
   <script type="module" src="js/app.js"></script>
 </head>
@@ -177,11 +229,13 @@
             </div>
             <p class="status" id="status" role="status" aria-live="polite"></p>
             <p class="status" id="bad-note" hidden></p>
+            <p class="status" id="repair-nudge" hidden>Nothing could be recovered from this drive. If you have given up on the files and want to use the drive again, you can set it up fresh with <strong>Make this drive work again</strong>. That erases everything on it.</p>
             <div class="drive-actions" id="again" hidden>
               <label class="btn btn-ghost-light web-only" for="file">Open another disk copy</label>
               <button class="btn btn-ghost-light desktop-only" id="btn-back" type="button">Back to start</button>
               <button class="btn btn-ghost-light desktop-only" id="btn-image" type="button" hidden>Save a copy of this drive</button>
               <button class="btn btn-gold desktop-only" id="btn-usecopy" type="button" hidden>Recover from the copy</button>
+              <button class="btn btn-ghost-light desktop-only" id="btn-repair" type="button" hidden>Make this drive work again&hellip;</button>
             </div>
           </div>
         </div>
