@@ -319,9 +319,9 @@ test('the PowerShell text is self-consistent and uses no double quotes (they bre
 
 test('windows listing: every WMI query has its own time limit, so one stuck drive cannot hang the whole list', () => {
   const { WINDOWS_SCRIPT } = require('../drives.cjs');
-  const queries = WINDOWS_SCRIPT.match(/Get-CimInstance [^)]*\)/g) || [];
-  assert.equal(queries.length, 4);
-  for (const q of queries) assert.match(q, /-OperationTimeoutSec \d+/, q);
+  const queries = WINDOWS_SCRIPT.match(/Get-CimInstance [^|]*?-OperationTimeoutSec \d+/g) || [];
+  assert.equal(queries.length, 5 - 1);                       // the fifth query (Get-Disk) is the fallback and has no CIM call
+  assert.equal((WINDOWS_SCRIPT.match(/Get-CimInstance/g) || []).length, queries.length, 'every CIM query has a time limit');
 });
 
 test('windows listing: if the volume labels could not be read, partitions are marked unknown, not damaged', () => {
@@ -357,4 +357,37 @@ test('packaging: every file the app requires is included in the installer', () =
     }
   }
   assert.ok(seen.has('rescue.cjs'), 'the walk should have reached rescue.cjs');
+});
+
+// -- a damaged flash disk must not stop the drive list ------------------------------------------------------
+
+test('windows listing: the file-system queries are separate runs, so a hang there still leaves the disk listed', () => {
+  const { mergeWindows } = require('../drives.cjs');
+  const disks = { data: [{ DeviceID: '\\\\.\\PHYSICALDRIVE2', Index: 2, Model: 'USB Flash', Size: '16000000000', BytesPerSector: 512, InterfaceType: 'USB', PNPDeviceID: 'USBSTOR\\X' }] };
+  const parts = { data: [{ DeviceID: 'Disk #2, Partition #0', DiskIndex: 2, Index: 0, Start: '1048576', Size: '15000000000' }] };
+  // the drive letter, label and free space queries all timed out (what a corrupted volume does)
+  const [d] = normalizeWindows(mergeWindows({ disks, parts, links: { error: 'it took too long' }, logs: { error: 'it took too long' } }));
+  assert.equal(d.name, 'USB Flash');
+  assert.equal(d.removable, true);
+  assert.equal(d.partitions.length, 1);
+  assert.equal(d.partitions[0].fsUnknown, true, 'the volume is shown as unreadable-to-Windows, not hidden');
+  assert.match(d.partitionsError, /too long/);
+  // everything answered: letters, labels and free space are joined up
+  const [g] = normalizeWindows(mergeWindows({
+    disks, parts,
+    links: { data: [{ Part: 'Disk #2, Partition #0', Letter: 'E:' }] },
+    logs: { data: [{ DeviceID: 'E:', Label: 'WORK', FS: 'FAT32', Free: '5000' }] },
+  }));
+  assert.deepEqual([g.partitions[0].letter, g.partitions[0].label, g.partitions[0].fs, g.partitions[0].free], ['E:', 'WORK', 'FAT32', 5000]);
+  assert.deepEqual(g.mountpoints, ['E:']);
+});
+
+test('windows listing: if the main disk query fails, the storage stack list is used; if both fail the error is readable', () => {
+  const { mergeWindows } = require('../drives.cjs');
+  const alt = { data: [{ DeviceID: '\\\\.\\PHYSICALDRIVE3', Index: 3, Model: 'Generic Flash', Size: '8000000000', BytesPerSector: 512, InterfaceType: 'USB', PNPDeviceID: '' }] };
+  const [d] = normalizeWindows(mergeWindows({ disks: { error: 'powershell.exe did not finish (it took too long)' }, disksAlt: alt }));
+  assert.equal(d.name, 'Generic Flash');
+  assert.equal(d.usb, true);
+  assert.throws(() => mergeWindows({ disks: { error: 'it took too long' }, disksAlt: { error: 'x' } }), (e) => e.code === 'LISTING' && /^Windows could not list the drives: it took too long$/.test(e.message));
+  assert.throws(() => mergeWindows({ disks: { data: [{ ScriptError: 'Access is denied.' }] }, disksAlt: { data: [] } }), /Access is denied/);
 });
