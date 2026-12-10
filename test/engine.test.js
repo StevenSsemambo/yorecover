@@ -322,3 +322,30 @@ test('CachedSource returns the same bytes as direct reads', async () => {
     assert.deepEqual(got, data.subarray(off, off + len));
   }
 });
+
+test('the check step honours Stop at the next drive read, not only between candidates', async () => {
+  const img = new Uint8Array(4 * 1024 * 1024);
+  for (let off = 0; off < img.length; off += 512 * 8) img.set([0xFF, 0xD8, 0xFF, 0xE0], off);      // lots of candidates, none ends cleanly
+  const inner = E.bufferSource(img);
+  const ctrl = new AbortController();
+  let afterScan = 0, aborted = false;
+  const src = { size: inner.size, read: async (o, l) => {
+    if (l < 1024 * 1024) { afterScan++; if (afterScan === 3 && !aborted) { aborted = true; ctrl.abort(); } else if (aborted) throw new Error('a read happened after Stop'); }
+    return inner.read(o, l);
+  } };
+  await assert.rejects(E.findFiles(src, { signal: ctrl.signal }), { name: 'AbortError' });
+  assert.equal(aborted, true);
+});
+
+test('the check step reports progress with a found count, by time as well as every 50 candidates', async () => {
+  const img = new Uint8Array(2 * 1024 * 1024);
+  for (let off = 0; off < img.length; off += 512 * 4) img.set([0xFF, 0xD8, 0xFF, 0xE0], off);
+  const inner = E.bufferSource(img);
+  let t = 0;
+  const realNow = Date.now; Date.now = () => (t += 100);                               // every call looks 100 ms later
+  const events = [];
+  try { await E.findFiles({ size: inner.size, read: (o, l) => inner.read(o, l) }, { onProgress: (p) => { if (p.phase === 'check') events.push(p); } }); } finally { Date.now = realNow; }
+  assert.ok(events.length > 10, `only ${events.length} progress events, so it is not reporting by time`);
+  assert.ok(events.every((e) => typeof e.found === 'number' && e.total > 0));
+  assert.equal(events.at(-1).done, events.at(-1).total);
+});

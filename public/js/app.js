@@ -509,6 +509,8 @@ function setBusy(on) {
   $('#btn-hash').disabled = on || !state.file;
   $('#btn-map').disabled = on || !state.file;
   $('#again').hidden = on || !state.file;
+  $('#busy-help').hidden = !on || !state.disk;
+  $('#btn-stop-repair').hidden = !(on && state.repair && state.repair.eligible);
   if (!on) $('#prog').value = 0;
   updateSelectionUI();
 }
@@ -522,6 +524,13 @@ function paintBusy() {
 function onProgress({ phase, done, total, pass }) {
   const pct = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
   $('#prog').value = pct;
+  if (phase === 'check' && total) {
+    // The second half of the content search: every candidate is read back from the drive. On a damaged drive that
+    // can be slow, so say what is happening and how far it is, instead of leaving a bar that seems stuck.
+    state.busyBase = `Checking what was found: ${done.toLocaleString()} of ${total.toLocaleString()} possible files`;
+    paintBusy();
+    return;
+  }
   // Reading an NTFS drive makes two passes over its file list; say which, or the bar looks like it restarted.
   const label = phase === 'ntfs' && pass === 2 ? 'Finding your files on the drive (step 2 of 2)'
     : phase === 'ntfs' && pass === 1 ? 'Reading the list of files on the drive (step 1 of 2)'
@@ -975,6 +984,7 @@ async function refreshRepairButton(disk) {
     if (state.disk !== disk) return;                       // the person moved on while we asked
     state.repair = info;
     $('#btn-repair').hidden = !info.eligible;
+    $('#btn-stop-repair').hidden = !(state.busy && info.eligible);
     updateRepairNudge();
   } catch { /* the button stays hidden */ }
 }
@@ -1087,6 +1097,10 @@ if (D) {
   $('#btn-back').addEventListener('click', backToDrives);
   $('#btn-image').addEventListener('click', imageDrive);
   $('#btn-repair').addEventListener('click', openRepair);
+  $('#btn-stop-repair').addEventListener('click', async () => {
+    if (state.ctrl) { state.ctrl.abort(); try { await state.job; } catch { /* already reported */ } }
+    openRepair();
+  });
   $('#rp-health').addEventListener('click', repairHealth);
   $('#rp-go').addEventListener('click', runRepair);
   $('#rp-stop').addEventListener('click', () => D.repairCancel());

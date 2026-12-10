@@ -735,20 +735,32 @@ export async function findFiles(src, opts = {}) {
   const { types = FILE_TYPES, align = 512, minSize = 32, onProgress, onFound, signal } = opts;
   const byName = Object.fromEntries(types.map((t) => [t.name, t]));
   const hits = await scanHeaders(src, types, { align, onProgress, signal });
+  // Checking a candidate reads it back from the drive, which on a damaged drive can be very slow. So Stop is honoured
+  // at the next read (not only between candidates), and progress is reported by time, not only every 50 candidates.
+  const guarded = signal ? new Proxy(src, {
+    get(target, prop) {
+      if (prop === 'read') return (o, l) => { checkAbort(signal); return target.read(o, l); };
+      const v = target[prop];
+      return typeof v === 'function' ? v.bind(target) : v;
+    },
+  }) : src;
   const results = [];
   let nextFree = 0;
+  let lastReport = 0;
   for (let k = 0; k < hits.length; k++) {
     const [off, tname] = hits[k];
     if (off < nextFree) continue;                 // inside a file we already found
-    if (k % 50 === 0) {
+    const now = Date.now();
+    if (k % 50 === 0 || now - lastReport >= 250) {
+      lastReport = now;
       checkAbort(signal);
-      if (onProgress) onProgress({ phase: 'check', done: k, total: hits.length });
+      if (onProgress) onProgress({ phase: 'check', done: k, total: hits.length, found: results.length });
       await yieldUI();
     }
     const t = byName[tname];
     let found = null;
     try {
-      found = await t.finder(src, off, Math.min(src.size, off + t.maxSize));
+      found = await t.finder(guarded, off, Math.min(src.size, off + t.maxSize));
     } catch (e) {
       if (!(e instanceof RangeError)) throw e;
     }
@@ -758,7 +770,7 @@ export async function findFiles(src, opts = {}) {
     nextFree = off + found.length;
     if (onFound) onFound(item);
   }
-  if (onProgress) onProgress({ phase: 'check', done: hits.length, total: hits.length });
+  if (onProgress) onProgress({ phase: 'check', done: hits.length, total: hits.length, found: results.length });
   return results;
 }
 
