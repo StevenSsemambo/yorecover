@@ -6,6 +6,7 @@ const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const D = require('../drives.cjs');
+const R = require('../repair.cjs');
 
 const exe = path.join(__dirname, '..', 'bin', 'yodrives.exe');
 const psJson = (cmd) => { const t = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd], { encoding: 'utf8', timeout: 120000 }).trim(); return t ? [].concat(JSON.parse(t)) : []; };
@@ -66,6 +67,11 @@ const ok = (m) => console.log('  ok   ' + m);
     if (mode === 'helper') assert.ok(lines.some((l) => /Using the native drive lister/.test(l)), 'the helper was really used');
     else assert.ok(lines.some((l) => /PowerShell finished/.test(l)), 'PowerShell was really used');
   }
-  for (const k of ['path', 'size', 'sector', 'system']) assert.equal(results.helper.list.find((d) => d.system)[k], results.ps.list.find((d) => d.system)[k], 'both ways agree on ' + k);
+  // Win32_DiskDrive (PowerShell way) rounds the size down to whole cylinders; the native helper gives the exact size.
+  const hs = results.helper.list.find((d) => d.system).size, ps = results.ps.list.find((d) => d.system).size;
+  console.log(`size of the system disk: native ${hs}, PowerShell ${ps}, difference ${hs - ps}`);
+  assert.ok(R.sizeMatches(hs, ps), 'the erase check accepts that rounding');
+  assert.equal(hs, c.Size === undefined ? hs : Number(c.Size), 'native size is the exact one');
+  for (const k of ['path', 'sector', 'system']) assert.equal(results.helper.list.find((d) => d.system)[k], results.ps.list.find((d) => d.system)[k], 'both ways agree on ' + k);
   ok(`both ways agree on the system disk. Native ${results.helper.ms} ms, PowerShell ${results.ps.ms} ms`);
 })().catch((e) => { console.error('FAILED:', e && e.stack || e); process.exit(1); });
