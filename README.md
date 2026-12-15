@@ -48,6 +48,8 @@ NTFS notes: files compressed or encrypted by Windows (EFS, BitLocker) are listed
 
 **Folders turned into shortcuts (Windows).** A common flash-disk virus hides your folders and leaves fake shortcuts that start it. The same screen has a step that finds those fake shortcuts, hidden program files and `autorun.inf` in the drive's top folder, moves them into a folder named `YoRecover-removed-viruses` (renamed, never run, nothing permanently deleted) and shows the hidden folders again. A shortcut that just opens a file or folder, and visible programs, are left alone. It only changes file attributes and moves files; your files are not touched.
 
+**Drive settings and file-system check.** Another step uses the computer's own tools, and erases nothing. It finds a drive that is switched off (offline), marked read-only, or missing its drive letter, and fixes each with one click. It also checks the file system without changing anything, and if errors are found, repairs them in place: `chkdsk` on Windows; `fsck.vfat`, `fsck.exfat`, `ntfsfix` and `e2fsck` on Linux. A physical lock switch on a memory card adapter has to be slid by hand.
+
 After a recovery, or when nothing could be recovered, **Make this drive work again** erases a flash disk or memory card, sets it up fresh (exFAT, or FAT32 up to 32 GB) and tests that it stores data correctly. It does not bring files back, and it is the only part of YoRecover that writes to a drive, so it is built to be hard to use by mistake:
 
 - Only removable USB drives and memory cards up to 1 TB. Never the system disk, Disk 0, or a drive whose identity changed since you chose it (it is listed again and compared just before anything is erased).
@@ -136,7 +138,8 @@ python/            the original command-line tool (also useful for making disk c
 - Not yet tested on physical USB sticks. The desktop app is tested end to end on a Linux loop device (FAT32 and NTFS). Its Windows drive listing and administrator prompt are written to Microsoft's documented behaviour but have never been run on Windows.
 - The desktop app's disk copy uses the same multi-pass method as YoImage (healthy parts first, damaged parts approached gradually, trimming, one retry pass, a map, and continuing after a stop). Tested against simulated failing drives, identical to YoImage's results on them, and against real Linux kernel read errors. Not yet tested on a real failing drive or on Windows. For many retries, use YoImage. Scanning a failing drive directly (without copying first) still skips ahead over bad stretches, so copy a failing drive first.
 
-- "Folders turned into shortcuts" is tested on an in-memory drive and in the window; the real attrib/PowerShell layer has not run on Windows.
+- "Drive settings and file-system check" is tested with the operating-system tools replaced by recorders (the exact commands, the safety checks in the scripts, every exit code). It has not run on a real drive.
+& on an in-memory drive and in the window; the real attrib/PowerShell layer has not run on Windows.
 - "Fix without erasing" is tested on real FAT16/FAT32/exFAT/NTFS images damaged the way a crash damages them (files listed again, byte-exact undo, rollback on a failed write). Raw writing to a real drive on Windows has not been tried.
 - "Make this drive work again" is tested with the operating-system tools replaced by recorders (the command order, the safety refusals, failures at every step, a simulated fake-capacity drive). It has not been run against a real flash disk on Windows. Try it first on a drive you do not mind erasing.
 

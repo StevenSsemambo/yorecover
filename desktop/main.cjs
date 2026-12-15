@@ -17,6 +17,7 @@ const { openUnique, OutFile } = require('./writer.cjs');
 const repair = require('./repair.cjs');
 const fixdrive = require('./fixdrive.cjs');
 const shortcutfix = require('./shortcutfix.cjs');
+const osfix = require('./osfix.cjs');
 
 const ORIGIN = 'app://yorecover';
 const WWW = path.join(__dirname, 'www');
@@ -392,6 +393,24 @@ handle('shortcut:fix', async (_e, id) => {
   const res = [];
   for (const root of await shortcutRoots(id)) { const r = await shortcutfix.fix(layer, root); res.push({ root, moved: r.moved, shown: r.shown, failed: r.failed }); }
   return { drives: res };
+});
+
+// -- drive switches and file-system repair, with the operating system's own tools (nothing is erased) -------------------
+// Offline, read-only, no drive letter, and chkdsk / fsck. The Windows scripts repeat the drive checks themselves.
+
+handle('os:diagnose', async (_e, id) => osfix.diagnose(await fixTarget(id)));
+
+handle('os:fix', async (_e, id, issueId) => {
+  if (typeof issueId !== 'string') throw Object.assign(new Error('Choose a problem to fix.'), { code: 'REFUSED' });
+  const target = await fixTarget(id);
+  const r = await withExclusiveDrive(knownDrive(id), () => osfix.applyQuick(target, issueId));
+  return { fixed: r.fixed, remaining: r.after.issues.map((i) => i.title) };
+});
+
+handle('os:fscheck', async (_e, id, fix) => {
+  const target = await fixTarget(id);
+  if (fix !== true) return osfix.fsCheck(target, { fix: false });
+  return withExclusiveDrive(knownDrive(id), () => osfix.fsCheck(target, { fix: true }));
 });
 
 handle('repair:cancel', async () => { if (repairing) repairing.ctrl.abort(); return true; });

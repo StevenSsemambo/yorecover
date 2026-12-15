@@ -1007,7 +1007,7 @@ function openRepair() {
   $('#rp-drive').textContent = `${info.name} · ${E.formatBytes(info.size)}` + (info.letters.length ? ` · ${info.letters.join(', ')}` : '');
   $('#rp-hlines').replaceChildren(); $('#rp-hprog').hidden = true;
   $('#rp-flines').replaceChildren(); $('#rp-fissues').replaceChildren(); $('#rp-fprog').hidden = true; $('#rp-fixcheck').disabled = false;
-  $('#rp-undo').hidden = true; state.fix = null;
+  $('#rp-undo').hidden = true; state.fix = null; $('#rp-oslines').replaceChildren(); $('#rp-osacts').replaceChildren(); $('#rp-oscheck').disabled = false;
   $('#rp-scstep').hidden = info.platform !== 'win32' || !info.letters.length; $('#rp-sclines').replaceChildren(); $('#rp-scfix').replaceChildren();
   $('#rp-ack').checked = false; $('#rp-word').value = '';
   $('#rp-fs').querySelector('option[value=fat32]').disabled = !info.fat32;
@@ -1060,6 +1060,67 @@ async function fixCheck() {
     list.replaceChildren(el('li', 'bad', e.message || 'The drive could not be checked.'));
   } finally {
     off(); $('#rp-fprog').hidden = true; $('#rp-fixcheck').disabled = false;
+  }
+}
+
+function showResult(title, lines, bad) {
+  $('#rp-a').hidden = true; $('#rp-b').hidden = true; $('#rp-c').hidden = false;
+  $('#rp-go').hidden = true; $('#rp-cancel').hidden = true; $('#rp-close').hidden = true;
+  $('#rp-result-title').textContent = title;
+  $('#rp-result-lines').replaceChildren(...lines.map((t) => el('li', bad ? 'bad' : null, t)));
+  $('#rp-undo').hidden = true;
+  $('#rp-done').hidden = false;
+}
+
+const osBtn = (label, cls, fn) => { const b = el('button', `btn ${cls}`, label); b.type = 'button'; b.addEventListener('click', fn); return b; };
+
+async function osCheck() {
+  if (!state.disk || state.repairRunning) return;
+  const list = $('#rp-oslines'), acts = $('#rp-osacts');
+  $('#rp-oscheck').disabled = true; acts.replaceChildren();
+  list.replaceChildren(el('li', null, 'Looking…'));
+  try {
+    const d = await D.osDiagnose(state.disk.id);
+    list.replaceChildren(...(d.issues.length ? d.issues.map((i) => el('li', 'good', `${i.title}. ${i.detail}`)) : [el('li', null, 'No switch or letter problem was found.')]));
+    acts.append(...d.issues.map((i) => osBtn(`Fix this: ${i.title}`, 'btn-gold', () => osApply(i))));
+    acts.append(osBtn('Check the file system', 'btn-line', () => osFs(false)));
+  } catch (e) {
+    list.replaceChildren(el('li', 'bad', e.message || 'The drive could not be checked.'));
+  } finally { $('#rp-oscheck').disabled = false; }
+}
+
+async function osApply(issue) {
+  if (!state.disk || state.repairRunning) return;
+  state.repairRunning = true;
+  $('#rp-oslines').replaceChildren(el('li', null, 'Fixing…')); $('#rp-osacts').replaceChildren();
+  try {
+    const r = await D.osFix(state.disk.id, issue.id);
+    state.repairRunning = false;
+    if (r.fixed) showResult('Fixed. Nothing was erased', ['Unplug the drive and plug it back in, then open it. To look for your files, choose the drive here and scan it again.'], false);
+    else showResult('The change did not take effect', r.remaining.length ? r.remaining : ['Windows kept the setting. If the drive has a lock switch, slide it to unlock and try again.'], true);
+  } catch (e) {
+    state.repairRunning = false;
+    $('#rp-oslines').replaceChildren(el('li', 'bad', (e && e.message) || 'The fix did not work.'));
+    $('#rp-osacts').replaceChildren(osBtn('Look again', 'btn-line', osCheck));
+  }
+}
+
+async function osFs(fix) {
+  if (!state.disk || state.repairRunning) return;
+  state.repairRunning = true;
+  const list = $('#rp-oslines');
+  $('#rp-osacts').replaceChildren();
+  list.replaceChildren(el('li', null, fix ? 'Repairing the file system. This can take several minutes. Keep the drive plugged in.' : 'Checking the file system. This can take several minutes.'));
+  try {
+    const r = await D.osFsCheck(state.disk.id, fix);
+    state.repairRunning = false;
+    const bad = r.some((x) => x.status === 'failed');
+    if (fix) { showResult(bad ? 'The repair could not finish' : 'File-system repair finished', [...r.map((x) => x.line), ...(bad ? [] : ['Unplug the drive and plug it back in, then scan it again to see your files.'])], bad); return; }
+    list.replaceChildren(...r.map((x) => el('li', x.status === 'failed' ? 'bad' : x.status === 'errors' ? 'good' : null, x.line)));
+    if (r.some((x) => x.status === 'errors')) $('#rp-osacts').append(osBtn('Repair the file system (keeps your files)', 'btn-gold', () => osFs(true)));
+  } catch (e) {
+    state.repairRunning = false;
+    list.replaceChildren(el('li', 'bad', (e && e.message) || 'The check did not work.'));
   }
 }
 
@@ -1212,6 +1273,7 @@ if (D) {
   });
   $('#rp-health').addEventListener('click', repairHealth);
   $('#rp-fixcheck').addEventListener('click', fixCheck);
+  $('#rp-oscheck').addEventListener('click', osCheck);
   $('#rp-sccheck').addEventListener('click', shortcutCheck);
   $('#rp-undo').addEventListener('click', fixUndo);
   $('#rp-go').addEventListener('click', runRepair);

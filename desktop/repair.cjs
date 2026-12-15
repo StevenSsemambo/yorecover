@@ -412,6 +412,6 @@ async function repairDrive(target, { mode = 'quick', fs: fsWanted = 'exfat', sig
 }
 
 module.exports = {
-  RepairRefused, RepairFailed, checkTarget, chooseFs, winDiskNumber, winClearScript, winFormatScript, winCycleScript, linuxPlan, partPath,
+  RepairRefused, RepairFailed, winGuard, psq, runCmd, runPs, checkTarget, chooseFs, winDiskNumber, winClearScript, winFormatScript, winCycleScript, linuxPlan, partPath,
   healthCheck, describeHealth, testBlock, capacityTest, fileStore, describeTest, repairDrive, explain, LABEL, MAX_SIZE,
 };
