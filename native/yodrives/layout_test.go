@@ -77,7 +77,11 @@ func TestParseExtents(t *testing.T) {
 func TestGeometrySector(t *testing.T) {
 	b := make([]byte, 64)
 	binary.LittleEndian.PutUint32(b[20:], 4096)
+	binary.LittleEndian.PutUint64(b[24:], 15376318464)
 	if parseGeometrySector(b) != 4096 || parseGeometrySector(b[:5]) != 0 {
 		t.Fatal("sector size")
+	}
+	if parseGeometryDiskSize(b) != 15376318464 || parseGeometryDiskSize(b[:20]) != 0 {
+		t.Fatal("disk size")
 	}
 }

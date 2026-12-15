@@ -142,3 +142,11 @@ func parseGeometrySector(b []byte) uint32 {
 	}
 	return le.Uint32(b[20:])
 }
+
+// DISK_GEOMETRY_EX.DiskSize: the size of the disk in bytes. Asking for it needs no access rights to the drive.
+func parseGeometryDiskSize(b []byte) int64 {
+	if len(b) < 32 {
+		return 0
+	}
+	return int64(le.Uint64(b[24:]))
+}

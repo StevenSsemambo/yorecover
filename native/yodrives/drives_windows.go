@@ -33,13 +33,15 @@ var (
 	procGetDiskFree     = kernel32.NewProc("GetDiskFreeSpaceExW")
 )
 
-// open with no access rights: enough to ask the driver questions, and it needs no administrator rights.
-func openDevice(path string) (syscall.Handle, error) {
+// open with no access rights: enough to ask the driver most questions, and it needs no administrator rights.
+func openDevice(path string) (syscall.Handle, error) { return openDeviceAccess(path, 0) }
+
+func openDeviceAccess(path string, access uint32) (syscall.Handle, error) {
 	p, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
 		return syscall.InvalidHandle, err
 	}
-	return syscall.CreateFile(p, 0, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE, nil, syscall.OPEN_EXISTING, 0, 0)
+	return syscall.CreateFile(p, access, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE, nil, syscall.OPEN_EXISTING, 0, 0)
 }
 
 func ioctl(h syscall.Handle, code uint32, in []byte, outSize int) ([]byte, error) {
@@ -94,17 +96,26 @@ func queryDisk(n int) (*diskOut, string) {
 		d.MediaType = "Fixed hard disk media"
 	}
 
-	length, err := ioctl(h, ioctlDiskGetLengthInfo, nil, 8)
-	if err != nil || len(length) < 8 {
-		return nil, fmt.Sprintf("PhysicalDrive%d: its size could not be read (the drive may have no media or may not be answering)", n)
-	}
-	d.Size = strconv.FormatUint(le.Uint64(length), 10)
+	// The size. The geometry answer needs no rights to the drive, so it works for anyone. The exact length needs read
+	// access (the app runs as administrator, so it has it) and is used when it can be had.
 	d.BytesPerSector = 512
+	var size int64
 	if geo, err := ioctl(h, ioctlDiskGetGeometryEx, nil, 256); err == nil {
 		if s := parseGeometrySector(geo); s >= 512 {
 			d.BytesPerSector = s
 		}
+		size = parseGeometryDiskSize(geo)
 	}
+	if hr, err := openDeviceAccess(fmt.Sprintf(`\\.\PhysicalDrive%d`, n), syscall.GENERIC_READ); err == nil {
+		if length, err := ioctl(hr, ioctlDiskGetLengthInfo, nil, 8); err == nil && len(length) >= 8 {
+			size = int64(le.Uint64(length))
+		}
+		syscall.CloseHandle(hr)
+	}
+	if size <= 0 {
+		return nil, fmt.Sprintf("PhysicalDrive%d: its size could not be read (the drive may have no media or may not be answering)", n)
+	}
+	d.Size = strconv.FormatInt(size, 10)
 	if lay, err := ioctl(h, ioctlDiskGetLayoutEx, nil, 64*1024); err == nil {
 		for i, p := range parseLayout(lay) {
 			d.Partitions = append(d.Partitions, partOut{Index: i, Start: strconv.FormatInt(p.Start, 10), Size: strconv.FormatInt(p.Size, 10)})
