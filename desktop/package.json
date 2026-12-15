@@ -10,11 +10,12 @@
   "scripts": {
     "prepare-app": "node scripts/prepare.cjs",
     "start": "node scripts/prepare.cjs && electron .",
-    "test": "node --test test/desktop.test.js test/rescue.test.js test/repair.test.js test/bootfix.test.js test/fixdrive.test.js test/shortcutfix.test.js test/osfix.test.js test/triage.test.js",
+    "test": "node --test test/desktop.test.js test/drivelist.test.js test/rescue.test.js test/repair.test.js test/bootfix.test.js test/fixdrive.test.js test/shortcutfix.test.js test/osfix.test.js test/triage.test.js",
     "e2e": "node scripts/prepare.cjs && xvfb-run -a node test/e2e.cjs",
-    "dist:win": "node scripts/prepare.cjs && electron-builder --win --x64",
+    "dist:win": "node scripts/build-helper.cjs && node scripts/prepare.cjs && electron-builder --win --x64",
     "dist:linux": "node scripts/prepare.cjs && electron-builder --linux --x64",
-    "test:fuse": "node --test test/realerr.test.js"
+    "test:fuse": "node --test test/realerr.test.js",
+    "build:helper": "node scripts/build-helper.cjs"
   },
   "devDependencies": {
     "electron": "^45.6.1",
@@ -52,7 +53,13 @@
         }
       ],
       "requestedExecutionLevel": "requireAdministrator",
-      "signAndEditExecutable": false
+      "signAndEditExecutable": false,
+      "extraResources": [
+        {
+          "from": "bin/yodrives.exe",
+          "to": "bin/yodrives.exe"
+        }
+      ]
     },
     "linux": {
       "target": [

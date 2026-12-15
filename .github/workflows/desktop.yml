@@ -18,6 +18,11 @@ jobs:
         working-directory: desktop
       - run: npm test
         working-directory: desktop
+      # yodrives.exe lists the drives without PowerShell (see native/yodrives). It is packaged next to the app.
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.22' }
+      - run: node scripts/build-helper.cjs
+        working-directory: desktop
       # signAndEditExecutable=true here lets the build add the YoRecover icon to the .exe
       # The app's pages live in /public and are copied into desktop/www (which git ignores). Without this
       # step the exe ships with no pages and opens a blank "Not found". The check fails the build if www is empty.

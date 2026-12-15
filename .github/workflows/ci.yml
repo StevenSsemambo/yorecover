@@ -82,3 +82,26 @@ jobs:
             echo "== $img"
             sudo -E env "PATH=$PATH" FR_IMAGE=$img YORECOVER_ALLOW_LOOP=1 xvfb-run -a node test/e2e.cjs
           done
+
+  # A real Windows machine: the native drive lister is checked against Get-Disk and Get-Partition, and both ways of
+  # making the drive list are run and timed. This is the only place the Windows drive code ever runs for real.
+  windows-drives:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - name: yodrives tests (byte layouts)
+        run: go test ./...
+        working-directory: native/yodrives
+      - name: Build yodrives.exe
+        run: node scripts/build-helper.cjs
+        working-directory: desktop
+      - name: Check it against what Windows says, and time both ways of listing drives
+        run: node test/windows_live.cjs
+        working-directory: desktop
+

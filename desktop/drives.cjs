@@ -2,7 +2,9 @@
 // Finds the drives on this computer. The two normalize functions are pure (they take the tool's JSON),
 // so they are tested with sample output; listDrives() runs the real tool.
 
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const asArray = (v) => (v == null ? [] : Array.isArray(v) ? v : [v]);
 const toBool = (v) => v === true || v === 1 || v === '1' || v === 'true';
@@ -186,18 +188,119 @@ function run(cmd, args, timeout = 70000) {
   });
 }
 
-async function listDrives(platform = process.platform, env = process.env) {
-  if (platform === 'win32') {
-    const one = async (name) => {
-      try {
-        const stdout = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WIN_QUERIES[name]], WIN_LIMITS[name]);
-        const text = stdout.trim().replace(/^\uFEFF/, '');
-        return { data: text ? JSON.parse(text) : [] };
-      } catch (e) { return { error: e.message }; }
+// -- Windows: how the list is made -----------------------------------------------------------------------------------
+// 1. yodrives.exe (native/yodrives), a small program that asks the storage drivers directly. No PowerShell, no WMI:
+//    it answers in milliseconds, cannot be slowed by a profile or antivirus scanning PowerShell, and one drive that
+//    does not answer is skipped instead of holding up the list.
+// 2. If it is missing or fails: ONE PowerShell process that runs the queries one after another and prints each as it
+//    finishes. The disk list is used as soon as it arrives; labels and letters get a limited extra time.
+//    (It used to start five PowerShell processes at once, which on a slow computer made each other slower.)
+// 3. If PowerShell's first query fails: its other way of listing disks (Get-Disk).
+// Every step and how long it took is written to the log, so a failure says where it got stuck.
+
+const SECTIONS = ['disks', 'parts', 'links', 'logs'];
+const WIN_STREAM_SCRIPT = SECTIONS.map((n) => `Write-Output '@@${n}'\n${WIN_QUERIES[n]}\nWrite-Output '@@/${n}'`).join('\n');
+const PS_ARGS = ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command'];
+
+/** The finished sections in text printed so far: { name: { data } | { error } }. */
+function parseSections(text) {
+  const out = {};
+  const re = /@@(\w+)\r?\n([\s\S]*?)\r?\n?@@\/\1/g;
+  let m;
+  while ((m = re.exec(text))) {
+    const body = m[2].trim().replace(/^\uFEFF/, '');
+    try { out[m[1]] = { data: body ? JSON.parse(body) : [] }; } catch { out[m[1]] = { error: 'its answer could not be read' }; }
+  }
+  return out;
+}
+
+/** Runs the one PowerShell process and returns { sections, why, ms }. Never rejects. */
+function psStream({ spawnFn = spawn, totalMs = 120000, graceMs = 25000, log = () => {} } = {}) {
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    let buf = '', done = false, diskAt = 0, child = null, poll = null, hard = null;
+    const finish = (why) => {
+      if (done) return;
+      done = true;
+      clearInterval(poll); clearTimeout(hard);
+      try { child && child.kill(); } catch { /* already gone */ }
+      resolve({ sections: parseSections(buf), why, ms: Date.now() - t0 });
     };
-    const names = Object.keys(WIN_QUERIES);
-    const got = await Promise.all(names.map(one));
-    return normalizeWindows(mergeWindows(Object.fromEntries(names.map((n, i) => [n, got[i]]))), { systemDrive: env.SystemDrive || 'C:' });
+    try { child = spawnFn('powershell.exe', [...PS_ARGS, WIN_STREAM_SCRIPT], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { log('PowerShell could not be started: ' + e.message); return finish('error: ' + e.message); }
+    child.stdout.on('data', (d) => {
+      buf += d.toString('utf8');
+      const s = parseSections(buf);
+      if (s.disks && !diskAt) { diskAt = Date.now(); log(`PowerShell: the disk list arrived after ${diskAt - t0} ms`); }
+      if (SECTIONS.every((n) => s[n])) finish('complete');
+    });
+    child.stderr.on('data', (d) => { const t = d.toString('utf8').replace(/#< CLIXML[\s\S]*$/, '').trim(); if (t) log('PowerShell said: ' + t.slice(0, 300)); });
+    child.on('error', (e) => { log('PowerShell error: ' + e.message); finish('error: ' + e.message); });
+    child.on('close', () => finish('exit'));
+    poll = setInterval(() => { if (diskAt && Date.now() - diskAt > graceMs) finish('partial'); }, 500);
+    hard = setTimeout(() => finish('timeout'), totalMs);
+  });
+}
+
+async function listViaPowerShell({ systemDrive, log, deps }) {
+  const t0 = Date.now();
+  const { sections, why, ms } = await deps.psStream({ log });
+  log(`PowerShell finished (${why}) after ${ms} ms; got: ${SECTIONS.filter((n) => sections[n]).join(', ') || 'nothing'}`);
+  const r = {};
+  for (const n of SECTIONS) r[n] = sections[n] || { error: 'it took too long' };
+  const failed = (x) => !x || x.error || asArray(x.data).some((d) => d && d.ScriptError);
+  if (failed(r.disks) || !asArray(r.disks.data).length) {
+    log('PowerShell: trying the other way of listing disks (Get-Disk)');
+    try {
+      const stdout = await deps.run('powershell.exe', [...PS_ARGS, WIN_QUERIES.disksAlt], WIN_LIMITS.disksAlt);
+      const text = stdout.trim().replace(/^\uFEFF/, '');
+      r.disksAlt = { data: text ? JSON.parse(text) : [] };
+    } catch (e) { r.disksAlt = { error: e.message }; log('Get-Disk failed: ' + e.message); }
+  }
+  const merged = mergeWindows(r);
+  log(`PowerShell list ready after ${Date.now() - t0} ms: ${merged.length} disk(s)`);
+  return normalizeWindows(merged, { systemDrive });
+}
+
+function helperPath(exists = fs.existsSync) {
+  const names = [];
+  if (process.resourcesPath) names.push(path.join(process.resourcesPath, 'bin', 'yodrives.exe'));
+  names.push(path.join(__dirname, 'bin', 'yodrives.exe'));
+  return names.find((p) => exists(p)) || null;
+}
+
+async function listViaHelper({ exe, systemDrive, log, deps }) {
+  const t0 = Date.now();
+  const stdout = await deps.run(exe, [], 15000);
+  const out = JSON.parse(stdout.trim().replace(/^\uFEFF/, ''));
+  for (const w of asArray(out.warnings)) log('yodrives: ' + w);
+  const list = normalizeWindows(asArray(out.disks), { systemDrive });
+  log(`yodrives answered after ${Date.now() - t0} ms: ${list.length} disk(s)`);
+  return list;
+}
+
+async function listWindows({ env, log, deps }) {
+  const systemDrive = env.SystemDrive || 'C:';
+  const exe = env.YORECOVER_DRIVELIST === 'ps' ? null : deps.helperPath();
+  log(exe ? `Using the native drive lister: ${exe}` : 'The native drive lister is not available' + (env.YORECOVER_DRIVELIST === 'ps' ? ' (switched off)' : ' in this build') + '; using PowerShell');
+  if (exe) {
+    try {
+      const list = await listViaHelper({ exe, systemDrive, log, deps });
+      if (list.length) return list;
+      log('yodrives found no disks; asking PowerShell as well');
+    } catch (e) { log('yodrives failed: ' + e.message + '; asking PowerShell instead'); }
+  }
+  return listViaPowerShell({ systemDrive, log, deps });
+}
+
+async function listDrives(platform = process.platform, env = process.env, { log = () => {}, deps = {} } = {}) {
+  if (platform === 'win32') {
+    const d = { run, psStream, helperPath, ...deps };
+    log(`Listing drives on Windows ${require('node:os').release()}`);
+    try {
+      const list = await listWindows({ env, log, deps: d });
+      log(`Done: ${list.length} drive(s): ${list.map((x) => `${x.path} ${x.name} ${x.size}`).join('; ') || 'none'}`);
+      return list;
+    } catch (e) { log('FAILED: ' + e.message); throw e; }
   }
   if (platform === 'linux') {
     const stdout = await run('lsblk', ['-J', '-b', '-o', 'NAME,PATH,SIZE,MODEL,VENDOR,TRAN,RM,HOTPLUG,TYPE,MOUNTPOINTS,LOG-SEC,LABEL,FSTYPE']);
@@ -230,4 +333,4 @@ function isOnSourceDrive(dest, drive, platform = process.platform) {
   return false;
 }
 
-module.exports = { normalizeLinux, normalizeWindows, normalizePhones, listDrives, listPhones, isOnSourceDrive, mergeWindows, WINDOWS_SCRIPT, WIN_QUERIES, PHONES_SCRIPT };
+module.exports = { normalizeLinux, normalizeWindows, normalizePhones, listDrives, listPhones, isOnSourceDrive, mergeWindows, WINDOWS_SCRIPT, WIN_QUERIES, WIN_STREAM_SCRIPT, PHONES_SCRIPT, parseSections, psStream, helperPath };

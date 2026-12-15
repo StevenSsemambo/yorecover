@@ -68,15 +68,31 @@ function permissionHint(e) {
 
 // -- drives ------------------------------------------------------------------------------------------------
 
+// Every drive-list attempt is written here, so "Windows could not list the drives" can be explained afterwards.
+const driveLogFile = () => path.join(app.getPath('userData'), 'drive-list.log');
+function driveLog() {
+  const file = driveLogFile();
+  try { if (fs.statSync(file).size > 200 * 1024) fs.renameSync(file, file + '.old'); } catch { /* first run */ }
+  const t0 = Date.now();
+  try { fs.appendFileSync(file, `\n=== ${new Date().toISOString()} (${process.platform}, YoRecover ${app.getVersion()}) ===\n`); } catch { /* the log is a help, not a need */ }
+  return (line) => { try { fs.appendFileSync(file, `+${String(Date.now() - t0).padStart(6)} ms  ${line}\n`); } catch { /* ignore */ } };
+}
+async function listDrivesLogged() {
+  try { return await listDrives(process.platform, process.env, { log: driveLog() }); } catch (e) {
+    if (e && e.code === 'LISTING') e.message += ` (What was tried is saved in ${driveLogFile()})`;
+    throw e;
+  }
+}
+
 handle('drives:list', async () => {
-  lastDrives = await listDrives();
+  lastDrives = await listDrivesLogged();
   return lastDrives.map((d) => ({ ...d, mountpoints: d.mountpoints.slice(), hardware: triage.classifyDrive(d) }));
 });
 
 // partId (optional): one partition of that drive, picked from the list made here. The window never names an offset.
 handle('drive:open', async (_e, drivePath, partId) => {
   if (repairing) throw new Error('A drive repair is running. Wait for it to finish.');
-  if (!lastDrives.length) lastDrives = await listDrives();
+  if (!lastDrives.length) lastDrives = await listDrivesLogged();
   const drive = lastDrives.find((d) => d.path === drivePath);
   if (!drive) throw Object.assign(new Error('That drive is no longer listed. Refresh the list.'), { code: 'GONE' });
   const part = partId == null ? null : (drive.partitions || []).find((p) => p.id === partId);
@@ -299,7 +315,7 @@ handle('repair:run', async (event, id, opts) => {
   if (o.confirm !== 'ERASE') throw Object.assign(new Error('Type ERASE to confirm.'), { code: 'REFUSED' });
   const known = knownDrive(id);
   const busy = repairBusy();
-  const fresh = (await listDrives()).find((x) => x.path === known.path);
+  const fresh = (await listDrivesLogged()).find((x) => x.path === known.path);
   const target = repair.checkTarget(known, fresh, { platform: process.platform, allowLoop: allowLoop(), busy });
   let mode = o.mode === 'thorough' ? 'thorough' : 'quick';
   // "Set up using only the real size": the window sends a flag, never a number. The size is the one measured by the last test.
@@ -346,7 +362,7 @@ function fixDrive(id) {
 
 async function fixTarget(id) {
   const known = fixDrive(id);
-  const fresh = (await listDrives()).find((x) => x.path === known.path);
+  const fresh = (await listDrivesLogged()).find((x) => x.path === known.path);
   return repair.checkTarget(known, fresh, { platform: process.platform, allowLoop: allowLoop(), busy: repairBusy() });
 }
 
