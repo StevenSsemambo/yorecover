@@ -39,7 +39,8 @@ const ok = (m) => console.log('  ok   ' + m);
     if (!h) continue;
     const m = h.Partitions.find((x) => x.Start === String(p.Offset) && x.Size === String(p.Size));
     assert.ok(m, `partition ${p.PartitionNumber} of disk ${p.DiskNumber} (start ${p.Offset}, size ${p.Size}) is missing from the helper's list`);
-    if (p.L && p.L.trim()) { assert.equal(m.Letter, p.L.trim() + ':', `drive letter of partition ${p.PartitionNumber}`); }
+    const letter = /^[A-Za-z]$/.test(p.L || '') ? p.L.toUpperCase() + ':' : undefined;   // no letter is reported as a NUL character
+    assert.equal(m.Letter, letter, `drive letter of partition ${p.PartitionNumber}`);
   }
   ok('every partition start and size, and every drive letter, match Get-Partition');
   const c = helper.disks.find((d) => d.Letters.includes('C:'));
