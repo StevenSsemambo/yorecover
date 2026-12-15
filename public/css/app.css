@@ -588,3 +588,6 @@ html.no-splash .splash { display: none; }
 .sorter select { font: inherit; padding: .45rem .6rem; border-radius: .3rem; border: 1px solid currentColor; background: transparent; color: inherit; }
 .sorter option { color: #111; }
 .mod-kind { display: block; font-size: .8em; opacity: .75; }
+.rp-hint { margin: .2rem 0 .6rem; font-size: .92rem; opacity: .85; }
+#rp-fissues { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .7rem; }
+#rp-undo { margin-top: .8rem; }

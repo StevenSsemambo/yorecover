@@ -7,6 +7,7 @@ export { runTask } from './tasks.js';
 export { parseMapfile, mapOverlap } from './mapfile.js';
 export { analyzeImage } from './advisor.js';
 export { FILE_TYPES, selectTypes, scanHeaders, findFiles, carvedChunks, findForward } from './carve.js';
+export { diagnoseBoot, describeBootDiagnosis, exfatChecksum, exfatRegionValid } from './bootfix.js';
 export { NtfsVolume, NtfsError, parseNtfsBoot, parseRecycleI, normalizeOrig } from './ntfs.js';
 export { Ext4Volume, Ext4Error, parseExt4Super, openExt4 } from './ext4.js';
 export {

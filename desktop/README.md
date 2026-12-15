@@ -67,3 +67,7 @@ itself at start-up. The GitHub workflow `.github/workflows/desktop.yml` builds o
 ## Make this drive work again
 
 Under a scanned drive, **Make this drive work again** erases and sets up a flash disk or memory card, then tests it (see the main README). In the code: `repair.cjs` decides who may be erased (`checkTarget`), builds the Windows and Linux commands, runs the read-only health check and the write-and-read test, and `main.cjs` exposes it as `repair:info`, `repair:health`, `repair:run` and `repair:cancel`. The window can only name a drive it has already opened; the drive is listed again and compared before anything is erased; the word `ERASE` is checked in the main process. Tests: `test/repair.test.js`.
+
+## Fix without erasing
+
+`fixdrive.cjs` diagnoses and repairs a damaged boot sector or lost partition table in place. The engine (`public/js/engine/bootfix.js`) only reads and plans; `fixwrite.cjs` validates the plan, saves an undo file (in the app data `undo` folder), writes, reads back, and rolls back on any failure. IPC: `fix:diagnose`, `fix:apply`, `fix:undo`; the window sends a problem id, never bytes. Same drive guards as the erase repair. Tests: `test/bootfix.test.js`, `test/fixdrive.test.js`.

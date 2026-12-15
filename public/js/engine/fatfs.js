@@ -681,7 +681,8 @@ async function partitionStarts(src) {
   return starts;
 }
 
-async function quickVolumes(src) {
+/** Volumes reachable the normal way (a boot sector at 0, or through the partition table). No scanning. */
+export async function quickVolumes(src) {
   let starts;
   const first = await src.read(0, 512);
   if (parseBoot(first) || parseNtfsBoot(first)) starts = [0];

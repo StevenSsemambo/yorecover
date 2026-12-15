@@ -26,6 +26,9 @@ contextBridge.exposeInMainWorld('yorecoverDesktop', {
   repairHealth: (id) => call('repair:health', id),
   repairRun: (id, opts) => call('repair:run', id, opts),
   repairCancel: () => call('repair:cancel'),
+  fixDiagnose: (id) => call('fix:diagnose', id),
+  fixApply: (id, issueId) => call('fix:apply', id, issueId),
+  fixUndo: (id, undoId, force) => call('fix:undo', id, undoId, force),
   onRepairProgress: (fn) => {
     const h = (_e, p) => fn(p);
     ipcRenderer.on('repair:progress', h);

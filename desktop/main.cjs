@@ -15,6 +15,7 @@ const { AlignedReader, SliceReader, MAX_READ } = require('./rawdisk.cjs');
 const { rescue, openCopyTarget, writeMapFile, FINISHED } = require('./rescue.cjs');
 const { openUnique, OutFile } = require('./writer.cjs');
 const repair = require('./repair.cjs');
+const fixdrive = require('./fixdrive.cjs');
 
 const ORIGIN = 'app://yorecover';
 const WWW = path.join(__dirname, 'www');
@@ -314,6 +315,56 @@ handle('repair:run', async (event, id, opts) => {
     repairing = null;
     lastDrives = [];
   }
+});
+
+// -- fix without erasing -------------------------------------------------------------------------------------
+// A damaged boot sector or lost partition table is repaired in place so the files stay. The window only names a
+// problem it was shown; the bytes are worked out again here (fixdrive.cjs), saved to an undo file first, written,
+// read back and rolled back on any failure. The same drive checks as the erase repair apply (never the system disk).
+
+const undoDir = () => path.join(app.getPath('userData'), 'undo');
+
+let lastFix = null;   // { id, drive } of the drive just repaired: its read handles are closed, but the person may press Undo
+
+function fixDrive(id) {
+  if (lastFix && lastFix.id === id && !disks.has(id)) return lastFix.drive;
+  return knownDrive(id);
+}
+
+async function fixTarget(id) {
+  const known = fixDrive(id);
+  const fresh = (await listDrives()).find((x) => x.path === known.path);
+  return repair.checkTarget(known, fresh, { platform: process.platform, allowLoop: allowLoop(), busy: repairBusy() });
+}
+
+handle('fix:diagnose', async (event, id) => {
+  const target = await fixTarget(id);
+  try {
+    return await fixdrive.diagnoseDrive(target, { www: WWW, onProgress: (p) => event.sender.send('repair:progress', { stage: 'diagnose', label: 'Looking for a lost drive structure', pct: p && p.total ? Math.round((p.done / p.total) * 100) : 0 }) });
+  } catch (e) { throw permissionHint(e); }
+});
+
+async function withExclusiveDrive(known, fn) {
+  const ctrl = new AbortController();
+  repairing = { ctrl };
+  for (const [did, d] of [...disks]) {
+    if (d.drive && d.drive.path === known.path) { disks.delete(did); await d.fh.close().catch(() => {}); }
+  }
+  try { return await fn(ctrl); } finally { repairing = null; lastDrives = []; }
+}
+
+handle('fix:apply', async (event, id, issueId) => {
+  if (typeof issueId !== 'string') throw Object.assign(new Error('Choose a problem to fix.'), { code: 'REFUSED' });
+  const target = await fixTarget(id);
+  const known = knownDrive(id);
+  const res = await withExclusiveDrive(known, (ctrl) => fixdrive.applyFix(target, issueId, { www: WWW, undoDir: undoDir(), signal: ctrl.signal }));
+  lastFix = { id, drive: known };
+  return res;
+});
+
+handle('fix:undo', async (_e, id, undoId, force) => {
+  const target = await fixTarget(id);
+  return withExclusiveDrive(fixDrive(id), () => fixdrive.undoFix(target, undoId, { undoDir: undoDir(), force: force === true }));
 });
 
 handle('repair:cancel', async () => { if (repairing) repairing.ctrl.abort(); return true; });

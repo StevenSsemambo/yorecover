@@ -1006,6 +1006,8 @@ function openRepair() {
   $('#rp-a').hidden = false; $('#rp-b').hidden = true; $('#rp-c').hidden = true;
   $('#rp-drive').textContent = `${info.name} · ${E.formatBytes(info.size)}` + (info.letters.length ? ` · ${info.letters.join(', ')}` : '');
   $('#rp-hlines').replaceChildren(); $('#rp-hprog').hidden = true;
+  $('#rp-flines').replaceChildren(); $('#rp-fissues').replaceChildren(); $('#rp-fprog').hidden = true; $('#rp-fixcheck').disabled = false;
+  $('#rp-undo').hidden = true; state.fix = null;
   $('#rp-ack').checked = false; $('#rp-word').value = '';
   $('#rp-fs').querySelector('option[value=fat32]').disabled = !info.fat32;
   $('#rp-fs').value = 'exfat';
@@ -1033,6 +1035,73 @@ async function repairHealth() {
     off();
     $('#rp-hprog').hidden = true;
     $('#rp-health').disabled = false;
+  }
+}
+
+// Fix without erasing: look for a damaged boot sector or lost partition table, repair it in place, offer an undo.
+async function fixCheck() {
+  if (!state.disk || state.repairRunning) return;
+  const list = $('#rp-flines');
+  $('#rp-fixcheck').disabled = true; $('#rp-fissues').replaceChildren();
+  $('#rp-fprog').hidden = false; $('#rp-fprog').value = 0;
+  list.replaceChildren(el('li', null, 'Looking…'));
+  const off = D.onRepairProgress((p) => { if (p.stage === 'diagnose') $('#rp-fprog').value = p.pct; });
+  try {
+    const d = await D.fixDiagnose(state.disk.id);
+    list.replaceChildren(...d.lines.map((t) => el('li', d.issues.length ? 'good' : null, t)));
+    $('#rp-fissues').replaceChildren(...d.issues.map((i) => {
+      const b = el('button', 'btn btn-gold', `Fix this: ${i.title}`);
+      b.type = 'button';
+      b.addEventListener('click', () => fixApply(i));
+      return b;
+    }));
+  } catch (e) {
+    list.replaceChildren(el('li', 'bad', e.message || 'The drive could not be checked.'));
+  } finally {
+    off(); $('#rp-fprog').hidden = true; $('#rp-fixcheck').disabled = false;
+  }
+}
+
+async function fixApply(issue) {
+  if (!state.disk || state.repairRunning) return;
+  state.repairRunning = true;
+  $('#rp-a').hidden = true; $('#rp-b').hidden = false; $('#rp-c').hidden = true;
+  $('#rp-go').hidden = true; $('#rp-cancel').hidden = true; $('#rp-close').hidden = true;
+  $('#rp-prog').value = 0; $('#rp-line').textContent = 'Repairing in place. Your files are not touched.';
+  const id = state.disk.id;
+  let title, lines, bad = false;
+  try {
+    const r = await D.fixApply(id, issue.id);
+    state.fix = { id, undoId: r.undoId };
+    if (r.fixed) {
+      title = 'Repaired. Your files were not erased';
+      lines = ['Unplug the drive and plug it back in, then open it. To see your files, choose the drive here and scan it again.', 'If anything looks worse, you can undo this repair.'];
+    } else {
+      title = 'The repair was written, but the problem is still there';
+      bad = true; lines = r.after.lines;
+    }
+    $('#rp-undo').hidden = false;
+  } catch (e) {
+    bad = true; title = 'The repair did not change anything';
+    lines = [(e && e.message) || 'Something went wrong.'];
+  } finally { state.repairRunning = false; }
+  $('#rp-b').hidden = true; $('#rp-c').hidden = false;
+  $('#rp-result-title').textContent = title;
+  $('#rp-result-lines').replaceChildren(...lines.map((t) => el('li', bad ? 'bad' : null, t)));
+  $('#rp-done').hidden = false;
+}
+
+async function fixUndo() {
+  if (!state.fix) return;
+  $('#rp-undo').disabled = true;
+  try {
+    await D.fixUndo(state.fix.id, state.fix.undoId, false);
+    $('#rp-result-title').textContent = 'The repair was undone';
+    $('#rp-result-lines').replaceChildren(el('li', null, 'The drive is as it was before. Unplug it and plug it back in.'));
+    $('#rp-undo').hidden = true;
+  } catch (e) {
+    $('#rp-result-lines').replaceChildren(el('li', 'bad', (e && e.message) || 'The undo did not work.'));
+    $('#rp-undo').disabled = false;
   }
 }
 
@@ -1079,6 +1148,7 @@ async function closeRepair() {
   const dlg = $('#repair-dlg');
   const done = !$('#rp-c').hidden;
   dlg.close();
+  state.fix = null;
   if (done) await backToDrives();                          // the drive's handles were released by the repair; start fresh
 }
 
@@ -1102,6 +1172,8 @@ if (D) {
     openRepair();
   });
   $('#rp-health').addEventListener('click', repairHealth);
+  $('#rp-fixcheck').addEventListener('click', fixCheck);
+  $('#rp-undo').addEventListener('click', fixUndo);
   $('#rp-go').addEventListener('click', runRepair);
   $('#rp-stop').addEventListener('click', () => D.repairCancel());
   $('#rp-cancel').addEventListener('click', closeRepair);

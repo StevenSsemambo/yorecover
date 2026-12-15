@@ -22,7 +22,15 @@
     <div class="rp-body">
       <section id="rp-a">
         <p class="rp-drive" id="rp-drive"></p>
-        <p>This sets the drive up fresh, so your computer can use it again, and then tests that it stores data correctly. It does <strong>not</strong> bring files back. Try recovering your files first.</p>
+        <p>Start with the fix that keeps your files. If it finds nothing, the steps below set the drive up fresh and test it. Setting it up fresh erases it and does <strong>not</strong> bring files back, so try recovering your files first.</p>
+        <div class="rp-step" id="rp-fixstep">
+          <h3>First, try a fix that keeps your files <span class="rp-tag">safe: undo file saved</span></h3>
+          <p class="rp-hint">Looks for a damaged start-of-drive record or a lost partition table, the usual reason a drive says it must be formatted. If one is found, it can be repaired in place and your files stay.</p>
+          <button class="btn btn-line" id="rp-fixcheck" type="button">Look for a problem</button>
+          <progress id="rp-fprog" max="100" value="0" hidden></progress>
+          <ul class="rp-lines" id="rp-flines" aria-live="polite"></ul>
+          <div id="rp-fissues"></div>
+        </div>
         <div class="rp-step">
           <h3>1. Check the drive <span class="rp-tag">safe: it only reads</span></h3>
           <button class="btn btn-line" id="rp-health" type="button">Check the drive</button>
@@ -56,6 +64,7 @@
       <section id="rp-c" hidden>
         <h3 id="rp-result-title"></h3>
         <ul class="rp-lines" id="rp-result-lines"></ul>
+        <button class="btn btn-line" id="rp-undo" type="button" hidden>Undo this repair</button>
       </section>
     </div>
     <div class="dlg-foot">
