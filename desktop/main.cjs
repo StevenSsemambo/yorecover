@@ -16,6 +16,7 @@ const { rescue, openCopyTarget, writeMapFile, FINISHED } = require('./rescue.cjs
 const { openUnique, OutFile } = require('./writer.cjs');
 const repair = require('./repair.cjs');
 const fixdrive = require('./fixdrive.cjs');
+const shortcutfix = require('./shortcutfix.cjs');
 
 const ORIGIN = 'app://yorecover';
 const WWW = path.join(__dirname, 'www');
@@ -365,6 +366,32 @@ handle('fix:apply', async (event, id, issueId) => {
 handle('fix:undo', async (_e, id, undoId, force) => {
   const target = await fixTarget(id);
   return withExclusiveDrive(fixDrive(id), () => fixdrive.undoFix(target, undoId, { undoDir: undoDir(), force: force === true }));
+});
+
+// -- "my files became shortcuts" (Windows) ----------------------------------------------------------------------
+// Works on the drive letter's top folder only, through attrib and PowerShell. The plan is worked out here each time;
+// fake shortcuts and hidden programs are moved into YoRecover-removed-viruses (renamed, never run), hidden folders are shown.
+
+async function shortcutRoots(id) {
+  if (process.platform !== 'win32') throw Object.assign(new Error('The shortcut virus fix is for Windows.'), { code: 'REFUSED' });
+  await fixTarget(id);                                     // the same drive checks as the other repairs
+  const letters = (fixDrive(id).mountpoints || []).filter((m) => /^[A-Za-z]:$/.test(m));
+  if (!letters.length) throw Object.assign(new Error('This drive has no drive letter yet, so its folders cannot be checked. Unplug it and plug it in again.'), { code: 'REFUSED' });
+  return letters.map(shortcutfix.rootFor);
+}
+
+handle('shortcut:scan', async (_e, id) => {
+  const layer = shortcutfix.winLayer();
+  const out = [];
+  for (const root of await shortcutRoots(id)) out.push({ root, ...(await shortcutfix.scan(layer, root)) });
+  return { drives: out.map((d) => ({ root: d.root, lines: d.lines, quarantine: d.quarantine.length, unhide: d.unhide.length })) };
+});
+
+handle('shortcut:fix', async (_e, id) => {
+  const layer = shortcutfix.winLayer();
+  const res = [];
+  for (const root of await shortcutRoots(id)) { const r = await shortcutfix.fix(layer, root); res.push({ root, moved: r.moved, shown: r.shown, failed: r.failed }); }
+  return { drives: res };
 });
 
 handle('repair:cancel', async () => { if (repairing) repairing.ctrl.abort(); return true; });

@@ -1008,6 +1008,7 @@ function openRepair() {
   $('#rp-hlines').replaceChildren(); $('#rp-hprog').hidden = true;
   $('#rp-flines').replaceChildren(); $('#rp-fissues').replaceChildren(); $('#rp-fprog').hidden = true; $('#rp-fixcheck').disabled = false;
   $('#rp-undo').hidden = true; state.fix = null;
+  $('#rp-scstep').hidden = info.platform !== 'win32' || !info.letters.length; $('#rp-sclines').replaceChildren(); $('#rp-scfix').replaceChildren();
   $('#rp-ack').checked = false; $('#rp-word').value = '';
   $('#rp-fs').querySelector('option[value=fat32]').disabled = !info.fat32;
   $('#rp-fs').value = 'exfat';
@@ -1060,6 +1061,44 @@ async function fixCheck() {
   } finally {
     off(); $('#rp-fprog').hidden = true; $('#rp-fixcheck').disabled = false;
   }
+}
+
+async function shortcutCheck() {
+  if (!state.disk || state.repairRunning) return;
+  const list = $('#rp-sclines');
+  $('#rp-sccheck').disabled = true; $('#rp-scfix').replaceChildren();
+  list.replaceChildren(el('li', null, 'Looking…'));
+  try {
+    const r = await D.shortcutScan(state.disk.id);
+    const found = r.drives.some((d) => d.quarantine || d.unhide);
+    list.replaceChildren(...r.drives.flatMap((d) => d.lines.map((t) => el('li', found ? 'good' : null, r.drives.length > 1 ? `${d.root} ${t}` : t))));
+    if (found) {
+      const b = el('button', 'btn btn-gold', 'Show my folders and move the virus aside');
+      b.type = 'button';
+      b.addEventListener('click', shortcutFix);
+      $('#rp-scfix').replaceChildren(b);
+    }
+  } catch (e) {
+    list.replaceChildren(el('li', 'bad', e.message || 'The drive could not be checked.'));
+  } finally { $('#rp-sccheck').disabled = false; }
+}
+
+async function shortcutFix() {
+  if (!state.disk || state.repairRunning) return;
+  const list = $('#rp-sclines');
+  $('#rp-scfix').replaceChildren(); $('#rp-sccheck').disabled = true;
+  list.replaceChildren(el('li', null, 'Working…'));
+  try {
+    const r = await D.shortcutFix(state.disk.id);
+    const moved = r.drives.reduce((n, d) => n + d.moved, 0), shown = r.drives.reduce((n, d) => n + d.shown, 0);
+    const failed = r.drives.flatMap((d) => d.failed);
+    const lines = [el('li', 'good', `${shown} folder${shown === 1 ? '' : 's'} and file${shown === 1 ? '' : 's'} shown again, ${moved} virus file${moved === 1 ? '' : 's'} moved into YoRecover-removed-viruses. Open the drive in File Explorer to see your files.`)];
+    for (const f of failed) lines.push(el('li', 'bad', `Could not change ${f}`));
+    lines.push(el('li', null, 'Copy your files to your computer, then use "Make this drive work again" to clean the drive for good. The virus can come back on any computer that has it.'));
+    list.replaceChildren(...lines);
+  } catch (e) {
+    list.replaceChildren(el('li', 'bad', e.message || 'The fix did not work.'));
+  } finally { $('#rp-sccheck').disabled = false; }
 }
 
 async function fixApply(issue) {
@@ -1173,6 +1212,7 @@ if (D) {
   });
   $('#rp-health').addEventListener('click', repairHealth);
   $('#rp-fixcheck').addEventListener('click', fixCheck);
+  $('#rp-sccheck').addEventListener('click', shortcutCheck);
   $('#rp-undo').addEventListener('click', fixUndo);
   $('#rp-go').addEventListener('click', runRepair);
   $('#rp-stop').addEventListener('click', () => D.repairCancel());

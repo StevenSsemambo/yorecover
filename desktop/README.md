@@ -71,3 +71,5 @@ Under a scanned drive, **Make this drive work again** erases and sets up a flash
 ## Fix without erasing
 
 `fixdrive.cjs` diagnoses and repairs a damaged boot sector or lost partition table in place. The engine (`public/js/engine/bootfix.js`) only reads and plans; `fixwrite.cjs` validates the plan, saves an undo file (in the app data `undo` folder), writes, reads back, and rolls back on any failure. IPC: `fix:diagnose`, `fix:apply`, `fix:undo`; the window sends a problem id, never bytes. Same drive guards as the erase repair. Tests: `test/bootfix.test.js`, `test/fixdrive.test.js`.
+
+`shortcutfix.cjs` is the "files became shortcuts" fix (Windows): logic on an injectable file layer (tested in memory, `test/shortcutfix.test.js`) and a real layer built on `attrib` and PowerShell. IPC: `shortcut:scan`, `shortcut:fix`.

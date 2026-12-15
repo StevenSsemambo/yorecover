@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld('yorecoverDesktop', {
   repairHealth: (id) => call('repair:health', id),
   repairRun: (id, opts) => call('repair:run', id, opts),
   repairCancel: () => call('repair:cancel'),
+  shortcutScan: (id) => call('shortcut:scan', id),
+  shortcutFix: (id) => call('shortcut:fix', id),
   fixDiagnose: (id) => call('fix:diagnose', id),
   fixApply: (id, issueId) => call('fix:apply', id, issueId),
   fixUndo: (id, undoId, force) => call('fix:undo', id, undoId, force),
