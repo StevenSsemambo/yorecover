@@ -86,6 +86,13 @@ function chooseFs(size, wanted) {
 
 // -- the commands (built, never concatenated from user text) ---------------------------------------------------
 
+// Windows describes the same disk with two slightly different sizes: the drive list (Win32_DiskDrive) rounds the size
+// down to a whole number of "cylinders" (up to 255 x 63 x 4096 = 65.8 MB on drives with 4096-byte sectors), while
+// Get-Disk, which the erase script asks, gives the exact size. Comparing them exactly refused to erase healthy drives.
+// A different drive has a very different size, and the disk number, bus type and system-disk checks still apply.
+const SIZE_SLACK = 70 * 1000 * 1000;
+const sizeMatches = (expected, actual) => Number.isFinite(expected) && Number.isFinite(actual) && Math.abs(expected - actual) <= SIZE_SLACK;
+
 const psq = (v) => "'" + String(v).replace(/'/g, "''") + "'";
 
 /** The guard that every Windows script starts with: the numbered disk must still be what we expect. */
@@ -95,7 +102,7 @@ function winGuard(target) {
     `$ErrorActionPreference = 'Stop'`,
     `$d = Get-Disk -Number ${n}`,
     `if ($d.IsSystem -or $d.IsBoot) { throw 'This is the system disk. Nothing was changed.' }`,
-    `if ([string]$d.Size -ne ${psq(String(target.size))}) { throw 'The disk is not the size it was when you chose it. Nothing was changed.' }`,
+    `if ([math]::Abs([int64]$d.Size - ${Math.round(target.size)}) -gt ${SIZE_SLACK}) { throw ('The disk is not the size it was when you chose it (it is ' + [string]$d.Size + ' bytes now, it was ${Math.round(target.size)}). Nothing was changed.') }`,
     `if (@('USB', 'SD', 'MMC') -notcontains [string]$d.BusType) { throw 'This is not a USB or memory card disk. Nothing was changed.' }`,
   ].join('\n');
 }
@@ -438,6 +445,6 @@ async function repairDrive(target, { mode = 'quick', fs: fsWanted = 'exfat', lim
 }
 
 module.exports = {
-  RepairRefused, RepairFailed, winGuard, psq, runCmd, runPs, checkTarget, chooseFs, winDiskNumber, winClearScript, winFormatScript, winCycleScript, linuxPlan, partPath,
+  RepairRefused, RepairFailed, SIZE_SLACK, sizeMatches, winGuard, psq, runCmd, runPs, checkTarget, chooseFs, winDiskNumber, winClearScript, winFormatScript, winCycleScript, linuxPlan, partPath,
   estimateRealSize, realSizeLimit, healthCheck, describeHealth, testBlock, capacityTest, fileStore, describeTest, repairDrive, explain, LABEL, MAX_SIZE,
 };

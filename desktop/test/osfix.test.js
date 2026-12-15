@@ -25,7 +25,7 @@ function fakeWin(state) {
 
 test('windows scripts repeat the system-disk, size and bus checks', () => {
   for (const s of [o.winStateScript(win), o.winFixScript(win, { id: 'offline' }), o.winFixScript(win, { id: 'readonly' }), o.winFixScript(win, { id: 'noletter-1' })]) {
-    assert.match(s, /IsSystem -or \$d\.IsBoot/); assert.match(s, /'16000000000'/); assert.match(s, /'USB', 'SD', 'MMC'/);
+    assert.match(s, /IsSystem -or \$d\.IsBoot/); assert.match(s, /Abs\(\[int64\]\$d\.Size - 16000000000\) -gt 70000000/); assert.match(s, /'USB', 'SD', 'MMC'/);
     assert.match(s, /Get-Disk -Number 2\b/);
   }
   assert.throws(() => o.winFixScript(win, { id: 'weird' }), /Unknown/);

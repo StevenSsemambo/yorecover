@@ -70,6 +70,25 @@ test('FAT32 is offered only up to 32 GB', () => {
   assert.equal(R.chooseFs(64e9, 'rm -rf'), 'exfat', 'anything unknown becomes the default');
 });
 
+test('the size check accepts the rounding Windows applies to the same disk and still refuses a different disk', () => {
+  // the same flash disk as the two Windows tools describe it: the drive list rounds down to whole cylinders
+  const exact = 15376318464;
+  for (const bps of [512, 4096]) {
+    const cyl = 255 * 63 * bps;
+    const listed = Math.floor(exact / cyl) * cyl;
+    assert.ok(listed < exact);
+    assert.ok(R.sizeMatches(listed, exact), `${bps}-byte sectors: ${listed} vs ${exact}`);
+  }
+  assert.ok(R.sizeMatches(exact, exact));
+  assert.equal(R.sizeMatches(15376318464, 31914983424), false, 'a 16 GB card is not a 32 GB card');
+  assert.equal(R.sizeMatches(15376318464, 0), false, 'a drive that reports no size is refused');
+  assert.equal(R.sizeMatches(15376318464, NaN), false);
+  assert.ok(R.SIZE_SLACK >= 255 * 63 * 4096, 'room for the largest rounding Windows makes');
+  const t = { path: '\\\\.\\PhysicalDrive2', size: 15376318464 - 8225280 + 1000, platform: 'win32' };
+  assert.match(R.winGuard(t), /Abs\(\[int64\]\$d\.Size - \d+\) -gt 70000000/);
+  assert.equal(R.winGuard(t).includes('"'), false);
+});
+
 test('windows scripts: every one starts with the safety guard, uses no double quotes, and balances its brackets', () => {
   const t = { path: '\\\\.\\PhysicalDrive2', size: 15700000000, platform: 'win32' };
   for (const s of [R.winClearScript(t), R.winFormatScript(t, { fsName: 'exfat', full: false }), R.winFormatScript(t, { fsName: 'fat32', full: true }), R.winCycleScript(t)]) {
@@ -78,7 +97,7 @@ test('windows scripts: every one starts with the safety guard, uses no double qu
     assert.equal((s.match(/'/g) || []).length % 2, 0);
     assert.match(s, /Get-Disk -Number 2/);
     assert.match(s, /IsSystem -or \$d\.IsBoot/);
-    assert.match(s, /'15700000000'/, 'the expected size is checked inside the script too');
+    assert.match(s, /\[math\]::Abs\(\[int64\]\$d\.Size - 15700000000\) -gt 70000000/, 'the expected size is checked inside the script too, with room for Windows rounding');
     assert.match(s, /'USB', 'SD', 'MMC'/);
     assert.ok(s.indexOf('IsSystem') < s.search(/Clear-Disk|New-Partition|Set-Disk -Number 2 -IsOffline \$true/), 'the guard comes before anything is changed');
     assert.equal(s.includes('Select-Object -First'), false);
