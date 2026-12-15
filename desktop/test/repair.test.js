@@ -347,3 +347,32 @@ test('explain(): common failures become plain sentences', () => {
   assert.match(R.explain(new Error('A device attached to the system is not functioning. I/O error'), 'Formatting the drive'), /replaced/);
   assert.match(R.explain(new Error('something odd'), 'Formatting the drive'), /^Formatting the drive failed: something odd/);
 });
+
+test('repair: a fake-capacity drive is found by the thorough test, then set up again at its real size and passes', async () => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'yr-rep-'));
+  const REAL = 120;                                                  // blocks that are really there; the drive claims 200
+  const wrapStore = () => { const m = new Map(); return { async write(i, b) { m.set(i % REAL, Buffer.from(b)); }, async flush() {}, async read(i) { return m.get(i % REAL) || null; }, async between() { return true; }, async cleanup() {} }; };
+  const fakeDrive = (free) => ({ ...fakeDeps(dir), statfs: async () => ({ bavail: free, bsize: MIB }), fileStore: () => wrapStore() });
+  const first = await R.repairDrive(winTarget(), { mode: 'thorough' }, fakeDrive(200));
+  assert.equal(first.ok, false);
+  assert.ok(first.fake, 'the fake is recognised');
+  assert.equal(first.fake.realBytes, REAL * MIB);
+  const limit = R.realSizeLimit(first.fake.realBytes);
+  assert.equal(limit, 116 * MIB);
+  let formatScript = '';
+  const deps = fakeDrive(110);                                       // the new, smaller volume really has this much free
+  const ps = deps.runPs; deps.runPs = async (s) => { if (/Format-Volume/.test(s)) formatScript = s; return ps(s); };
+  const second = await R.repairDrive(winTarget(), { mode: 'thorough', limitBytes: limit }, deps);
+  assert.match(formatScript, new RegExp(`-Size ${limit} `));
+  assert.equal(second.ok, true, 'within the real space the data comes back correctly');
+  assert.equal(second.limited, limit);
+});
+
+test('repair: a nonsense size is refused before anything is touched', async () => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'yr-rep-'));
+  for (const bad of [100, -5, NaN, 1e15]) {
+    const deps = fakeDeps(dir);
+    await assert.rejects(R.repairDrive(winTarget(), { limitBytes: bad }, deps), /not valid/);
+    assert.deepEqual(deps.log, []);
+  }
+});

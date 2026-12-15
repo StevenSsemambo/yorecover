@@ -115,12 +115,12 @@ function winClearScript(target) {
   ].join('\n');
 }
 
-function winFormatScript(target, { fsName, full }) {
+function winFormatScript(target, { fsName, full, limitBytes = 0 }) {
   const n = winDiskNumber(target.path);
   const fsWin = fsName === 'fat32' ? 'FAT32' : 'exFAT';
   return [
     winGuard(target),
-    `$p = New-Partition -DiskNumber ${n} -UseMaximumSize -AssignDriveLetter`,
+    `$p = New-Partition -DiskNumber ${n} ${limitBytes ? `-Size ${Math.floor(limitBytes)}` : '-UseMaximumSize'} -AssignDriveLetter`,
     `$null = Format-Volume -Partition $p -FileSystem ${fsWin} -NewFileSystemLabel ${psq(LABEL)} -Full:$${full ? 'true' : 'false'} -Confirm:$false`,
     `$q = @(Get-Partition -DiskNumber ${n} | Where-Object { $_.DriveLetter })`,
     `Write-Output ('LETTER=' + $q[$q.Count - 1].DriveLetter)`,
@@ -142,14 +142,14 @@ function winCycleScript(target) {
 const partPath = (dev) => dev + (/\d$/.test(dev) ? 'p1' : '1');
 
 /** Linux: the commands in order. Each is [program, ...args]. */
-function linuxPlan(target, { fsName, mountDir }) {
+function linuxPlan(target, { fsName, mountDir, limitBytes = 0 }) {
   const dev = target.path;
   const part = partPath(dev);
   const cmds = [];
   for (const p of target.partitions || []) if (p.devicePath) cmds.push({ id: 'unmount', ignoreFail: true, cmd: ['umount', p.devicePath] });
   cmds.push({ id: 'unmount', ignoreFail: true, cmd: ['umount', dev] });
   cmds.push({ id: 'wipe', cmd: ['wipefs', '--all', '--force', dev] });
-  cmds.push({ id: 'partition', cmd: ['parted', '--script', dev, 'mklabel', 'msdos', 'mkpart', 'primary', fsName === 'fat32' ? 'fat32' : 'ntfs', '1MiB', '100%'] });
+  cmds.push({ id: 'partition', cmd: ['parted', '--script', dev, 'mklabel', 'msdos', 'mkpart', 'primary', fsName === 'fat32' ? 'fat32' : 'ntfs', '1MiB', limitBytes ? `${1 + Math.floor(limitBytes / MIB)}MiB` : '100%'] });
   cmds.push({ id: 'settle', ignoreFail: true, cmd: ['udevadm', 'settle'] });
   cmds.push({ id: 'reread', ignoreFail: true, cmd: ['partprobe', dev] });
   cmds.push({ id: 'format', cmd: fsName === 'fat32' ? ['mkfs.vfat', '-F', '32', '-n', LABEL, part] : ['mkfs.exfat', '-n', LABEL, part] });
@@ -261,16 +261,16 @@ async function capacityTest(store, { blocks, blockSize = MIB, seed = crypto.rand
   }
   try { await store.flush(); } catch (e) { writeError = writeError || e; }
   const cold = store.between ? await store.between() !== false : false;
-  let good = 0, firstBad = -1, unreadable = 0;
+  let good = 0, firstBad = -1, lastBad = -1, unreadable = 0;
   for (let i = 0; i < written; i++) {
     if (signal && signal.aborted) throw abortError();
     let got = null;
     try { got = await store.read(i); } catch { got = null; }
     if (got && got.length === blockSize && Buffer.compare(Buffer.from(got.buffer, got.byteOffset, got.length), testBlock(seed, i, blockSize)) === 0) good++;
-    else { if (firstBad < 0) firstBad = i; if (!got) unreadable++; }
+    else { if (firstBad < 0) firstBad = i; lastBad = i; if (!got) unreadable++; }
     if (onProgress && i % 8 === 0) onProgress({ phase: 'reading', done: i + 1, total: written });
   }
-  return { blocks, written, good, firstBad, unreadable, writeError: writeError ? writeError.message : '', cold, blockSize, passed: !writeError && written === blocks && good === blocks };
+  return { blocks, written, good, firstBad, lastBad, unreadable, writeError: writeError ? writeError.message : '', cold, blockSize, passed: !writeError && written === blocks && good === blocks };
 }
 
 /** A store of 1 MiB blocks inside files in `dir` (256 blocks per file, so FAT32's 4 GB limit is never hit). */
@@ -305,6 +305,20 @@ function fileStore(dir, { blockSize = MIB, perFile = 256, between } = {}) {
   };
 }
 
+/**
+ * A fake-capacity drive keeps only R real bytes and either wraps around (block i lands on block i - R, so blocks
+ * 0..N-R-1 are overwritten) or throws away what is past R. Both leave ONE unbroken run of bad blocks and exactly R good
+ * ones. A worn drive scatters its bad blocks instead. So: one unbroken run of bad blocks after a full write means
+ * "fake", and the number of good blocks is the real size. Needs a full-drive (thorough) test to mean anything.
+ */
+function estimateRealSize(t) {
+  if (!t || t.passed || t.writeError || t.written !== t.blocks || t.blocks < 32 || t.good < 8 || t.firstBad < 0) return null;
+  const bad = t.written - t.good;
+  if (t.lastBad - t.firstBad + 1 !== bad) return null;         // scattered: wear, not fake capacity
+  if (bad < Math.max(8, t.blocks * 0.03)) return null;          // a few bad blocks are wear, whatever their position
+  return { realBytes: t.good * t.blockSize, testedBytes: t.written * t.blockSize };
+}
+
 /** Plain-language result of the test. */
 function describeTest(t, mode) {
   const mb = (n) => (n * t.blockSize / MIB).toLocaleString('en-US', { maximumFractionDigits: 0 });
@@ -315,6 +329,11 @@ function describeTest(t, mode) {
   }
   if (t.writeError && t.written < t.blocks) {
     return { ok: false, lines: [`The flash disk stopped accepting data after about ${mb(t.written)} MB (${t.writeError}). It is faulty. Replace it.`] };
+  }
+  const fake = mode === 'thorough' ? estimateRealSize(t) : null;
+  if (fake) {
+    const gb = (n) => (n / 1e9).toLocaleString('en-US', { maximumFractionDigits: 1 });
+    return { ok: false, fake, lines: [`This drive is a fake-capacity drive. It claims more space than it has: only about ${gb(fake.realBytes)} GB (of the ${gb(fake.testedBytes)} GB tested) stored data correctly, and the rest silently overwrote it.`, 'It still works for the real space. You can set it up again using only that real size, so nothing is lost silently. Never store the only copy of something important on it.'] };
   }
   if (t.firstBad >= 0) {
     return { ok: false, lines: [`The data written to the flash disk did not come back correctly, starting about ${mb(t.firstBad)} MB in. Only ${mb(t.good)} of ${mb(t.written)} MB tested came back right.`, 'It is either worn out or a fake with less real space than it claims. Do not trust it with important files.'] };
@@ -331,7 +350,14 @@ const realDeps = { runPs, runCmd, fileStore, capacityTest, mkdtemp: (p) => fsp.m
  * { stage, label, pct }. Resolves with { ok, mount, fs, health: { ok, lines }, steps }.
  * A failure after the erase started throws RepairFailed with `state` saying what condition the drive is left in.
  */
-async function repairDrive(target, { mode = 'quick', fs: fsWanted = 'exfat', signal, onProgress } = {}, deps = realDeps) {
+/** The size to set up for a drive found to be fake: a little under what stored data correctly, in whole MiB. */
+function realSizeLimit(realBytes) {
+  const lim = Math.floor((realBytes * 0.97) / MIB) * MIB;
+  return lim >= 16 * MIB ? lim : 0;
+}
+
+async function repairDrive(target, { mode = 'quick', fs: fsWanted = 'exfat', limitBytes = 0, signal, onProgress } = {}, deps = realDeps) {
+  if (limitBytes !== 0 && (!Number.isFinite(limitBytes) || limitBytes < 16 * MIB || limitBytes > target.size)) throw new RepairRefused('That size is not valid for this drive.');
   const fsName = chooseFs(target.size, fsWanted);
   const full = mode === 'thorough';
   const say = (stage, label, pct) => { if (onProgress) onProgress({ stage, label, pct }); };
@@ -349,7 +375,7 @@ async function repairDrive(target, { mode = 'quick', fs: fsWanted = 'exfat', sig
       say('format', full ? 'Formatting the whole drive (this checks every part and can take a long time)' : 'Setting up a fresh, empty drive', 20);
       let out;
       const formatMs = full ? 600000 + (target.size / (2 * MIB)) * 1000 : 600000;
-      try { out = await deps.runPs(winFormatScript(target, { fsName, full }), Math.min(formatMs, 6 * 3600 * 1000)); } catch (e) { fail(e, 'Formatting the drive'); }
+      try { out = await deps.runPs(winFormatScript(target, { fsName, full, limitBytes }), Math.min(formatMs, 6 * 3600 * 1000)); } catch (e) { fail(e, 'Formatting the drive'); }
       const m = /LETTER=([A-Za-z])/.exec(out);
       if (!m) fail(new Error('Windows did not give the new drive a letter'), 'Setting up the drive');
       dir = `${m[1].toUpperCase()}:\\`;
@@ -358,7 +384,7 @@ async function repairDrive(target, { mode = 'quick', fs: fsWanted = 'exfat', sig
     } else {
       const mountDir = await deps.mkdtemp(path.join(os.tmpdir(), 'yorecover-mnt-'));
       cleanupMount = mountDir;
-      const plan = linuxPlan(target, { fsName, mountDir });
+      const plan = linuxPlan(target, { fsName, mountDir, limitBytes });
       let n = 0;
       for (const c of plan.cmds) {
         say(c.id, { unmount: 'Releasing the drive', wipe: 'Erasing the old, damaged structure', partition: 'Creating the new partition', settle: 'Waiting for the system', reread: 'Waiting for the system', format: 'Setting up a fresh, empty drive', mount: 'Opening the new drive' }[c.id] || c.id, 5 + Math.round((n++ / plan.cmds.length) * 30));
@@ -400,7 +426,7 @@ async function repairDrive(target, { mode = 'quick', fs: fsWanted = 'exfat', sig
     steps.push('Tested the drive with ' + blocks + ' MB of data');
     say('done', 'Finished', 100);
     const health = describeTest(test, mode);
-    return { ok: health.ok, mount: target.platform === 'win32' ? dir : '', fs: fsName, mode, health, test, steps };
+    return { ok: health.ok, mount: target.platform === 'win32' ? dir : '', fs: fsName, mode, health, test, steps, fake: health.fake || null, limited: limitBytes || 0 };
   } finally {
     if (cleanupMount && typeof cleanupMount === 'object') {
       await deps.runCmd(cleanupMount.unmount[0], cleanupMount.unmount.slice(1), 60000).catch(() => {});
@@ -413,5 +439,5 @@ async function repairDrive(target, { mode = 'quick', fs: fsWanted = 'exfat', sig
 
 module.exports = {
   RepairRefused, RepairFailed, winGuard, psq, runCmd, runPs, checkTarget, chooseFs, winDiskNumber, winClearScript, winFormatScript, winCycleScript, linuxPlan, partPath,
-  healthCheck, describeHealth, testBlock, capacityTest, fileStore, describeTest, repairDrive, explain, LABEL, MAX_SIZE,
+  estimateRealSize, realSizeLimit, healthCheck, describeHealth, testBlock, capacityTest, fileStore, describeTest, repairDrive, explain, LABEL, MAX_SIZE,
 };

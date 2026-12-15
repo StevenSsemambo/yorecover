@@ -18,6 +18,7 @@ const repair = require('./repair.cjs');
 const fixdrive = require('./fixdrive.cjs');
 const shortcutfix = require('./shortcutfix.cjs');
 const osfix = require('./osfix.cjs');
+const triage = require('./triage.cjs');
 
 const ORIGIN = 'app://yorecover';
 const WWW = path.join(__dirname, 'www');
@@ -40,6 +41,7 @@ const writers = new Map();    // id -> { out: OutFile, used }
 const usedNames = new Map();  // folder token -> Set of names used
 let imaging = null;
 let repairing = null;     // { ctrl } while a repair is running
+let lastFake = null;      // { path, realBytes } when the last thorough test found a fake-capacity drive
 
 const newId = () => crypto.randomBytes(8).toString('hex');
 
@@ -68,7 +70,7 @@ function permissionHint(e) {
 
 handle('drives:list', async () => {
   lastDrives = await listDrives();
-  return lastDrives.map((d) => ({ ...d, mountpoints: d.mountpoints.slice() }));
+  return lastDrives.map((d) => ({ ...d, mountpoints: d.mountpoints.slice(), hardware: triage.classifyDrive(d) }));
 });
 
 // partId (optional): one partition of that drive, picked from the list made here. The window never names an offset.
@@ -288,7 +290,7 @@ handle('repair:health', async (event, id) => {
   try {
     const reader = new AlignedReader(fh, drive.size, drive.sector);
     const h = await repair.healthCheck(reader, { onProgress: (p) => event.sender.send('repair:progress', { stage: 'health', label: 'Checking the drive', pct: Math.round((p.done / p.total) * 100) }) });
-    return { ...h, lines: repair.describeHealth(h) };
+    return { ...h, lines: repair.describeHealth(h), hardware: triage.combine(triage.classifyHealth(h), triage.classifyDrive(drive)) };
   } catch (e) { throw permissionHint(e); } finally { await fh.close().catch(() => {}); }
 });
 
@@ -299,8 +301,16 @@ handle('repair:run', async (event, id, opts) => {
   const busy = repairBusy();
   const fresh = (await listDrives()).find((x) => x.path === known.path);
   const target = repair.checkTarget(known, fresh, { platform: process.platform, allowLoop: allowLoop(), busy });
-  const mode = o.mode === 'thorough' ? 'thorough' : 'quick';
-  const fsName = repair.chooseFs(target.size, o.fs);
+  let mode = o.mode === 'thorough' ? 'thorough' : 'quick';
+  // "Set up using only the real size": the window sends a flag, never a number. The size is the one measured by the last test.
+  let limitBytes = 0;
+  if (o.useRealSize) {
+    if (!lastFake || lastFake.path !== known.path) throw Object.assign(new Error('The real size of this drive has not been measured. Run the thorough test first.'), { code: 'REFUSED' });
+    limitBytes = repair.realSizeLimit(lastFake.realBytes);
+    if (!limitBytes) throw Object.assign(new Error('Too little of this drive is real to be worth setting up.'), { code: 'REFUSED' });
+    mode = 'thorough';
+  }
+  const fsName = repair.chooseFs(limitBytes || target.size, o.fs);
   const ctrl = new AbortController();
   repairing = { ctrl };
   // Let go of every handle we hold on this drive: the operating system will not erase a drive that is open.
@@ -308,8 +318,9 @@ handle('repair:run', async (event, id, opts) => {
     if (d.drive && d.drive.path === known.path) { disks.delete(did); await d.fh.close().catch(() => {}); }
   }
   try {
-    const res = await repair.repairDrive(target, { mode, fs: fsName, signal: ctrl.signal, onProgress: (p) => event.sender.send('repair:progress', p) });
-    return { ...res, name: target.name };
+    const res = await repair.repairDrive(target, { mode, fs: fsName, limitBytes, signal: ctrl.signal, onProgress: (p) => event.sender.send('repair:progress', p) });
+    lastFake = res.fake ? { path: known.path, realBytes: res.fake.realBytes } : null;
+    return { ...res, name: target.name, hardware: triage.classifyTest(res.test) };
   } catch (e) {
     if (e.code === 'REPAIR_FAILED') throw Object.assign(new Error(e.message + ' ' + e.state), { code: e.code });   // say what condition the drive is in
     throw e;

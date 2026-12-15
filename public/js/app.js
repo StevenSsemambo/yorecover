@@ -835,6 +835,15 @@ async function loadDrives(msg) {
   }
 }
 
+// The notice shown when the evidence points at hardware: what is likely, and what to do. Used in the drive list and the repair dialog.
+function hardwareNotice(h) {
+  const box = el('div', 'rp-hw-in');
+  box.append(el('strong', null, h.headline));
+  for (const t of h.lines) box.append(el('p', null, t));
+  if (h.steps && h.steps.length) { const ul = el('ul', null); for (const t of h.steps) ul.append(el('li', null, t)); box.append(ul); }
+  return box;
+}
+
 async function refreshDrives() {
   const box = $('#disks'), msg = $('#drives-msg');
   box.replaceChildren();
@@ -847,6 +856,7 @@ async function refreshDrives() {
     title.append(el('strong', null, d.name), el('span', null, diskKind(d)));
     head.append(title);
     card.append(head);
+    if (d.hardware) { const n = el('div', 'rp-hw'); n.append(hardwareNotice(d.hardware)); card.append(n); }
     if (d.partitionsError) card.append(el('p', 'disk-warn', 'The drive letters on this disk could not be read, so it can only be scanned as a whole disk. (' + d.partitionsError + ')'));
     const vols = (d.partitions || []).filter(pickable);
     for (const p of vols) card.append(volRow(p, 'Scan ' + (isLetter(p.letter) ? p.letter : 'this drive'), () => openDrive(d, p, 'drives')));
@@ -1007,7 +1017,10 @@ function openRepair() {
   $('#rp-drive').textContent = `${info.name} · ${E.formatBytes(info.size)}` + (info.letters.length ? ` · ${info.letters.join(', ')}` : '');
   $('#rp-hlines').replaceChildren(); $('#rp-hprog').hidden = true;
   $('#rp-flines').replaceChildren(); $('#rp-fissues').replaceChildren(); $('#rp-fprog').hidden = true; $('#rp-fixcheck').disabled = false;
-  $('#rp-undo').hidden = true; state.fix = null; $('#rp-oslines').replaceChildren(); $('#rp-osacts').replaceChildren(); $('#rp-oscheck').disabled = false;
+  $('#rp-undo').hidden = true; $('#rp-real').hidden = true; state.fix = null; state.realSize = false;
+  $('#rp-hw').hidden = true; $('#rp-hw').replaceChildren(); $('#rp-summary').replaceChildren(); $('#rp-all').disabled = false;
+  for (const g of ['#rp-groupA', '#rp-groupB', '#rp-modestep']) $(g).hidden = false;
+  $('#rp-erase-intro').innerHTML = 'Only if the fixes above did not help. Setting the drive up fresh erases everything on it, does <strong>not</strong> bring files back, and then tests that it stores data correctly. Try recovering your files first.'; $('#rp-oslines').replaceChildren(); $('#rp-osacts').replaceChildren(); $('#rp-oscheck').disabled = false;
   $('#rp-scstep').hidden = info.platform !== 'win32' || !info.letters.length; $('#rp-sclines').replaceChildren(); $('#rp-scfix').replaceChildren();
   $('#rp-ack').checked = false; $('#rp-word').value = '';
   $('#rp-fs').querySelector('option[value=fat32]').disabled = !info.fat32;
@@ -1020,8 +1033,15 @@ function openRepair() {
   dlg.showModal();
 }
 
+function showHardware(h) {
+  const box = $('#rp-hw');
+  if (!h || h.level === 'none') { box.hidden = true; box.replaceChildren(); return; }
+  box.replaceChildren(hardwareNotice(h)); box.hidden = false;
+}
+
 async function repairHealth() {
-  if (!state.disk || state.repairRunning) return;
+  if (!state.disk || state.repairRunning) return null;
+  let result = null;
   const list = $('#rp-hlines');
   $('#rp-health').disabled = true;
   $('#rp-hprog').hidden = false; $('#rp-hprog').value = 0;
@@ -1030,6 +1050,8 @@ async function repairHealth() {
   try {
     const h = await D.repairHealth(state.disk.id);
     list.replaceChildren(...h.lines.map((t, i) => el('li', i === 0 && h.verdict !== 'good' ? 'bad' : i === 0 ? 'good' : null, t)));
+    showHardware(h.hardware);
+    result = h;
   } catch (e) {
     list.replaceChildren(el('li', 'bad', e.message || 'The drive could not be checked.'));
   } finally {
@@ -1037,11 +1059,13 @@ async function repairHealth() {
     $('#rp-hprog').hidden = true;
     $('#rp-health').disabled = false;
   }
+  return result;
 }
 
 // Fix without erasing: look for a damaged boot sector or lost partition table, repair it in place, offer an undo.
 async function fixCheck() {
-  if (!state.disk || state.repairRunning) return;
+  if (!state.disk || state.repairRunning) return null;
+  let result = null;
   const list = $('#rp-flines');
   $('#rp-fixcheck').disabled = true; $('#rp-fissues').replaceChildren();
   $('#rp-fprog').hidden = false; $('#rp-fprog').value = 0;
@@ -1056,11 +1080,13 @@ async function fixCheck() {
       b.addEventListener('click', () => fixApply(i));
       return b;
     }));
+    result = d;
   } catch (e) {
     list.replaceChildren(el('li', 'bad', e.message || 'The drive could not be checked.'));
   } finally {
     off(); $('#rp-fprog').hidden = true; $('#rp-fixcheck').disabled = false;
   }
+  return result;
 }
 
 function showResult(title, lines, bad) {
@@ -1075,7 +1101,8 @@ function showResult(title, lines, bad) {
 const osBtn = (label, cls, fn) => { const b = el('button', `btn ${cls}`, label); b.type = 'button'; b.addEventListener('click', fn); return b; };
 
 async function osCheck() {
-  if (!state.disk || state.repairRunning) return;
+  if (!state.disk || state.repairRunning) return null;
+  let result = null;
   const list = $('#rp-oslines'), acts = $('#rp-osacts');
   $('#rp-oscheck').disabled = true; acts.replaceChildren();
   list.replaceChildren(el('li', null, 'Looking…'));
@@ -1084,9 +1111,11 @@ async function osCheck() {
     list.replaceChildren(...(d.issues.length ? d.issues.map((i) => el('li', 'good', `${i.title}. ${i.detail}`)) : [el('li', null, 'No switch or letter problem was found.')]));
     acts.append(...d.issues.map((i) => osBtn(`Fix this: ${i.title}`, 'btn-gold', () => osApply(i))));
     acts.append(osBtn('Check the file system', 'btn-line', () => osFs(false)));
+    result = d;
   } catch (e) {
     list.replaceChildren(el('li', 'bad', e.message || 'The drive could not be checked.'));
   } finally { $('#rp-oscheck').disabled = false; }
+  return result;
 }
 
 async function osApply(issue) {
@@ -1124,8 +1153,31 @@ async function osFs(fix) {
   }
 }
 
-async function shortcutCheck() {
+// One button that runs every read-only check, then says in plain words which step to use, safest first.
+async function checkAll() {
   if (!state.disk || state.repairRunning) return;
+  const out = $('#rp-summary');
+  $('#rp-all').disabled = true;
+  out.replaceChildren(el('li', null, 'Checking everything. This only reads the drive…'));
+  const h = await repairHealth();
+  const sc = $('#rp-scstep').hidden ? null : await shortcutCheck();
+  const fx = await fixCheck();
+  const os = await osCheck();
+  const lines = [];
+  const hw = h && h.hardware && h.hardware.level === 'likely';
+  if (hw) lines.push(['bad', `${h.hardware.headline}. Software cannot repair this, so the fixes below will probably not help. Read the notice above.`]);
+  if (sc && sc.drives.some((d) => d.quarantine || d.unhide)) lines.push(['good', 'Found the shortcut virus. Use "Folders turned into shortcuts?" below. Your files are very likely still there.']);
+  if (fx && fx.issues.length) lines.push(['good', `Found: ${fx.issues.map((i) => i.title.toLowerCase()).join('; ')}. Use "Fix this" below. Your files stay.`]);
+  if (os && os.issues.length) lines.push(['good', `Found: ${os.issues.map((i) => i.title.toLowerCase()).join('; ')}. Use "Fix this" below. Nothing is erased.`]);
+  if (!lines.length) lines.push([null, 'No quick fix was found. Try "Check the file system" below. If that finds nothing, setting the drive up fresh (step C) is the last resort.']);
+  lines.push([null, 'Erasing (step C) is only for when none of the above helped.']);
+  out.replaceChildren(...lines.map(([c, t]) => el('li', c, t)));
+  $('#rp-all').disabled = false;
+}
+
+async function shortcutCheck() {
+  if (!state.disk || state.repairRunning) return null;
+  let result = null;
   const list = $('#rp-sclines');
   $('#rp-sccheck').disabled = true; $('#rp-scfix').replaceChildren();
   list.replaceChildren(el('li', null, 'Looking…'));
@@ -1139,9 +1191,11 @@ async function shortcutCheck() {
       b.addEventListener('click', shortcutFix);
       $('#rp-scfix').replaceChildren(b);
     }
+    result = r;
   } catch (e) {
     list.replaceChildren(el('li', 'bad', e.message || 'The drive could not be checked.'));
   } finally { $('#rp-sccheck').disabled = false; }
+  return result;
 }
 
 async function shortcutFix() {
@@ -1155,7 +1209,7 @@ async function shortcutFix() {
     const failed = r.drives.flatMap((d) => d.failed);
     const lines = [el('li', 'good', `${shown} folder${shown === 1 ? '' : 's'} and file${shown === 1 ? '' : 's'} shown again, ${moved} virus file${moved === 1 ? '' : 's'} moved into YoRecover-removed-viruses. Open the drive in File Explorer to see your files.`)];
     for (const f of failed) lines.push(el('li', 'bad', `Could not change ${f}`));
-    lines.push(el('li', null, 'Copy your files to your computer, then use "Make this drive work again" to clean the drive for good. The virus can come back on any computer that has it.'));
+    lines.push(el('li', null, 'Copy your files to your computer, then use "Fix this drive" (step C) to clean the drive for good. The virus can come back on any computer that has it.'));
     list.replaceChildren(...lines);
   } catch (e) {
     list.replaceChildren(el('li', 'bad', e.message || 'The fix did not work.'));
@@ -1208,7 +1262,7 @@ async function fixUndo() {
 async function runRepair() {
   if (!state.disk || state.repairRunning || $('#rp-word').value !== 'ERASE' || !$('#rp-ack').checked) return;
   const mode = document.querySelector('input[name=rp-mode]:checked').value;
-  const opts = { confirm: 'ERASE', mode, fs: $('#rp-fs').value };
+  const opts = state.realSize ? { confirm: 'ERASE', useRealSize: true, fs: $('#rp-fs').value } : { confirm: 'ERASE', mode, fs: $('#rp-fs').value };
   state.repairRunning = true;
   $('#rp-a').hidden = true; $('#rp-b').hidden = false; $('#rp-c').hidden = true;
   $('#rp-go').hidden = true; $('#rp-cancel').hidden = true; $('#rp-close').hidden = true;
@@ -1219,15 +1273,22 @@ async function runRepair() {
     $('#rp-line').textContent = p.label;
     $('#rp-stop').hidden = p.stage !== 'test';
   });
-  let title, lines, bad = false;
+  let title, lines, bad = false, fake = null;
   try {
     const r = await D.repairRun(state.disk.id, opts);
-    if (r.ok) {
+    if (r.ok && r.limited) {
+      title = 'Your drive is ready, at its real size';
+      lines = [...r.health.lines, `It was set up with ${E.formatBytes(r.limited)}, the size that really stores data. It is smaller than the label says, but now it is honest.`, 'Unplug it and plug it back in before using it.'];
+    } else if (r.fake) {
+      title = 'This is a fake-capacity drive';
+      bad = true; lines = r.health.lines; fake = r.fake;
+    } else if (r.ok) {
       title = 'Your drive is ready';
       lines = [...r.health.lines, r.mount ? `It is now drive ${r.mount.replace(/\\$/, '')}. Unplug it and plug it back in once before using it.` : 'Unplug it and plug it back in before using it.'];
     } else {
       title = 'The drive was set up, but it failed the test';
       bad = true; lines = r.health.lines;
+      if (r.hardware && r.hardware.level === 'likely') lines = [...lines, r.hardware.headline + '. ' + r.hardware.lines.join(' '), ...(r.hardware.steps || [])];
     }
   } catch (e) {
     bad = true;
@@ -1241,7 +1302,22 @@ async function runRepair() {
   $('#rp-stop').hidden = true;
   $('#rp-result-title').textContent = title;
   $('#rp-result-lines').replaceChildren(...lines.map((t) => el('li', bad ? 'bad' : null, t)));
+  $('#rp-real').hidden = !fake;
+  if (fake) state.fakeBytes = fake.realBytes;
   $('#rp-done').hidden = false;
+}
+
+// After a fake-capacity drive was found: erase once more and set up only the space that really works.
+function startRealSize() {
+  state.realSize = true;
+  $('#rp-c').hidden = true; $('#rp-a').hidden = false; $('#rp-real').hidden = true;
+  for (const g of ['#rp-groupA', '#rp-groupB', '#rp-modestep']) $(g).hidden = true;
+  $('#rp-hw').hidden = true;
+  $('#rp-erase-intro').textContent = `Set the drive up again using only the space that really works (about ${E.formatBytes(state.fakeBytes || 0)}). This erases the drive again.`;
+  $('#rp-ack').checked = false; $('#rp-word').value = '';
+  $('#rp-go').hidden = false; $('#rp-cancel').hidden = false; $('#rp-close').hidden = false; $('#rp-done').hidden = true;
+  state.repairRunning = false;
+  repairReady();
 }
 
 async function closeRepair() {
@@ -1272,6 +1348,8 @@ if (D) {
     openRepair();
   });
   $('#rp-health').addEventListener('click', repairHealth);
+  $('#rp-all').addEventListener('click', checkAll);
+  $('#rp-real').addEventListener('click', startRealSize);
   $('#rp-fixcheck').addEventListener('click', fixCheck);
   $('#rp-oscheck').addEventListener('click', osCheck);
   $('#rp-sccheck').addEventListener('click', shortcutCheck);

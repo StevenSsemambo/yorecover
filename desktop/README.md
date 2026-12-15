@@ -64,9 +64,9 @@ itself at start-up. The GitHub workflow `.github/workflows/desktop.yml` builds o
 - Names from the disk are cleaned again before writing; nothing is overwritten and nothing can leave the chosen folder.
 
 
-## Make this drive work again
+## Fix this drive
 
-Under a scanned drive, **Make this drive work again** erases and sets up a flash disk or memory card, then tests it (see the main README). In the code: `repair.cjs` decides who may be erased (`checkTarget`), builds the Windows and Linux commands, runs the read-only health check and the write-and-read test, and `main.cjs` exposes it as `repair:info`, `repair:health`, `repair:run` and `repair:cancel`. The window can only name a drive it has already opened; the drive is listed again and compared before anything is erased; the word `ERASE` is checked in the main process. Tests: `test/repair.test.js`.
+Under a scanned drive, **Fix this drive** erases and sets up a flash disk or memory card, then tests it (see the main README). In the code: `repair.cjs` decides who may be erased (`checkTarget`), builds the Windows and Linux commands, runs the read-only health check and the write-and-read test, and `main.cjs` exposes it as `repair:info`, `repair:health`, `repair:run` and `repair:cancel`. The window can only name a drive it has already opened; the drive is listed again and compared before anything is erased; the word `ERASE` is checked in the main process. Tests: `test/repair.test.js`.
 
 ## Fix without erasing
 
@@ -75,3 +75,5 @@ Under a scanned drive, **Make this drive work again** erases and sets up a flash
 `shortcutfix.cjs` is the "files became shortcuts" fix (Windows): logic on an injectable file layer (tested in memory, `test/shortcutfix.test.js`) and a real layer built on `attrib` and PowerShell. IPC: `shortcut:scan`, `shortcut:fix`.
 
 `osfix.cjs`: offline / read-only / no-letter fixes and chkdsk / fsck repair through injectable command runners (`test/osfix.test.js`). IPC: `os:diagnose`, `os:fix`, `os:fscheck`.
+
+`triage.cjs` classifies drive, health and test results as hardware failure (likely / maybe) with plain advice (`test/triage.test.js`). `repair.cjs` also finds fake-capacity drives (`estimateRealSize`) and can set up a limited partition (`limitBytes`); the window only sends `useRealSize`, and `main.cjs` uses the size measured by the last thorough test.

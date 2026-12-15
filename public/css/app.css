@@ -591,3 +591,10 @@ html.no-splash .splash { display: none; }
 .rp-hint { margin: .2rem 0 .6rem; font-size: .92rem; opacity: .85; }
 #rp-fissues { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .7rem; }
 #rp-undo { margin-top: .8rem; }
+
+.rp-group { margin: 1.4rem 0 .4rem; font-size: 1rem; display: flex; align-items: center; gap: .5rem; }
+.rp-group span { display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--ink, #0e3b2e); color: #fff; font-size: .85rem; }
+.rp-hw { margin: .8rem 0; padding: .8rem 1rem; border: 2px solid var(--bad, #b3261e); border-radius: 10px; background: color-mix(in srgb, var(--bad, #b3261e) 8%, transparent); }
+.rp-hw p { margin: .4rem 0 0; }
+.rp-hw ul { margin: .5rem 0 0; padding-left: 1.2rem; }
+#rp-real { margin-top: .8rem; }

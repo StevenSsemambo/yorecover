@@ -16,15 +16,38 @@
   <script src="js/splash.js"></script>
   <dialog id="repair-dlg" aria-labelledby="rp-title">
     <div class="dlg-head">
-      <h2 id="rp-title">Make this drive work again</h2>
+      <h2 id="rp-title">Fix this drive</h2>
       <button class="btn btn-quiet-dark" id="rp-close" type="button">Close</button>
     </div>
     <div class="rp-body">
       <section id="rp-a">
         <p class="rp-drive" id="rp-drive"></p>
-        <p>Start with the fix that keeps your files. If it finds nothing, the steps below set the drive up fresh and test it. Setting it up fresh erases it and does <strong>not</strong> bring files back, so try recovering your files first.</p>
+        <div class="rp-hw" id="rp-hw" role="alert" hidden></div>
+        <div id="rp-groupA">
+          <h3 class="rp-group"><span>A</span> Safe: only looks, changes nothing</h3>
+          <div class="rp-step">
+            <button class="btn btn-gold" id="rp-all" type="button">Check everything</button>
+            <ul class="rp-lines" id="rp-summary" aria-live="polite"></ul>
+          </div>
+          <div class="rp-step">
+          <h3>Check the drive <span class="rp-tag">safe: it only reads</span></h3>
+          <button class="btn btn-line" id="rp-health" type="button">Check the drive</button>
+          <progress id="rp-hprog" max="100" value="0" hidden></progress>
+          <ul class="rp-lines" id="rp-hlines" aria-live="polite"></ul>
+        </div>
+        
+        </div>
+        <div id="rp-groupB">
+          <h3 class="rp-group"><span>B</span> Fixes that keep your files</h3>
+          <div class="rp-step" id="rp-scstep" hidden>
+          <h3>Folders turned into shortcuts? <span class="rp-tag">safe: nothing is run or deleted</span></h3>
+          <p class="rp-hint">A common flash-disk virus hides your folders and leaves fake shortcuts. Your files are usually still there. This shows the folders again and moves the virus files aside.</p>
+          <button class="btn btn-line" id="rp-sccheck" type="button">Check for the shortcut virus</button>
+          <ul class="rp-lines" id="rp-sclines" aria-live="polite"></ul>
+          <div id="rp-scfix"></div>
+        </div>
         <div class="rp-step" id="rp-fixstep">
-          <h3>First, try a fix that keeps your files <span class="rp-tag">safe: undo file saved</span></h3>
+          <h3>Lost partition table or damaged start-of-drive record <span class="rp-tag">safe: undo file saved</span></h3>
           <p class="rp-hint">Looks for a damaged start-of-drive record or a lost partition table, the usual reason a drive says it must be formatted. If one is found, it can be repaired in place and your files stay.</p>
           <button class="btn btn-line" id="rp-fixcheck" type="button">Look for a problem</button>
           <progress id="rp-fprog" max="100" value="0" hidden></progress>
@@ -38,21 +61,13 @@
           <ul class="rp-lines" id="rp-oslines" aria-live="polite"></ul>
           <div id="rp-osacts"></div>
         </div>
-        <div class="rp-step" id="rp-scstep" hidden>
-          <h3>Folders turned into shortcuts? <span class="rp-tag">safe: nothing is run or deleted</span></h3>
-          <p class="rp-hint">A common flash-disk virus hides your folders and leaves fake shortcuts. Your files are usually still there. This shows the folders again and moves the virus files aside.</p>
-          <button class="btn btn-line" id="rp-sccheck" type="button">Check for the shortcut virus</button>
-          <ul class="rp-lines" id="rp-sclines" aria-live="polite"></ul>
-          <div id="rp-scfix"></div>
+        
         </div>
-        <div class="rp-step">
-          <h3>1. Check the drive <span class="rp-tag">safe: it only reads</span></h3>
-          <button class="btn btn-line" id="rp-health" type="button">Check the drive</button>
-          <progress id="rp-hprog" max="100" value="0" hidden></progress>
-          <ul class="rp-lines" id="rp-hlines" aria-live="polite"></ul>
-        </div>
-        <div class="rp-step">
-          <h3>2. Choose how thorough</h3>
+        <div id="rp-groupC">
+          <h3 class="rp-group"><span>C</span> Last resort: erases the drive</h3>
+          <p id="rp-erase-intro">Only if the fixes above did not help. Setting the drive up fresh erases everything on it, does <strong>not</strong> bring files back, and then tests that it stores data correctly. Try recovering your files first.</p>
+          <div class="rp-step" id="rp-modestep">
+          <h3>How thorough</h3>
           <label class="rp-opt"><input type="radio" name="rp-mode" value="quick" checked> <span><strong>Quick</strong> (a few minutes). Sets the drive up and tests it with a small amount of data.</span></label>
           <label class="rp-opt"><input type="radio" name="rp-mode" value="thorough"> <span><strong>Thorough</strong> (can take an hour or more). Tests the whole drive. Best for a drive that has failed before.</span></label>
           <label class="rp-opt rp-select">Works with
@@ -62,13 +77,16 @@
             </select>
           </label>
         </div>
-        <div class="rp-warn" role="alert">
+        
+          <div class="rp-warn" role="alert">
           <p><strong>This erases everything on this drive and cannot be undone.</strong></p>
           <label class="rp-ack"><input type="checkbox" id="rp-ack"> <span>I have saved the files I need, or I have given up on recovering them.</span></label>
           <label class="rp-word">Type <strong>ERASE</strong> to confirm
             <input id="rp-word" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="5">
           </label>
         </div>
+      
+      </div>
       </section>
       <section id="rp-b" hidden>
         <progress id="rp-prog" max="100" value="0"></progress>
@@ -79,6 +97,7 @@
         <h3 id="rp-result-title"></h3>
         <ul class="rp-lines" id="rp-result-lines"></ul>
         <button class="btn btn-line" id="rp-undo" type="button" hidden>Undo this repair</button>
+        <button class="btn btn-gold" id="rp-real" type="button" hidden>Set it up using only the real size</button>
       </section>
     </div>
     <div class="dlg-foot">
@@ -254,13 +273,13 @@
             </div>
             <p class="status" id="status" role="status" aria-live="polite"></p>
             <p class="status" id="bad-note" hidden></p>
-            <p class="status" id="repair-nudge" hidden>Nothing could be recovered from this drive. If you have given up on the files and want to use the drive again, you can set it up fresh with <strong>Make this drive work again</strong>. That erases everything on it.</p>
+            <p class="status" id="repair-nudge" hidden>Nothing could be recovered from this drive. If you have given up on the files and want to use the drive again, you can try <strong>Fix this drive</strong>. It first tries fixes that keep your files; erasing is the last resort.</p>
             <div class="drive-actions" id="again" hidden>
               <label class="btn btn-ghost-light web-only" for="file">Open another disk copy</label>
               <button class="btn btn-ghost-light desktop-only" id="btn-back" type="button">Back to start</button>
               <button class="btn btn-ghost-light desktop-only" id="btn-image" type="button" hidden>Save a copy of this drive</button>
               <button class="btn btn-gold desktop-only" id="btn-usecopy" type="button" hidden>Recover from the copy</button>
-              <button class="btn btn-ghost-light desktop-only" id="btn-repair" type="button" hidden>Make this drive work again&hellip;</button>
+              <button class="btn btn-ghost-light desktop-only" id="btn-repair" type="button" hidden>Fix this drive&hellip;</button>
             </div>
           </div>
         </div>
