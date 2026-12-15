@@ -51,8 +51,12 @@ const ok = (m) => console.log('  ok   ' + m);
     assert.equal(await page.locator('#view-home .card').count(), 4);
     await page.click('[data-go=drives]');
     await page.waitForSelector('.disk');
-    const disk = page.locator('.disk', { hasText: 'Disk image' });
-    assert.equal(await disk.count(), 1, 'the disk is listed (internal disks are shown, grouped, not hidden behind a box)');
+    // Other loop devices (snap packages on CI runners) carry the same "Disk image" name, so pick ours by its path.
+    const listed = await page.evaluate(() => window.yorecoverDesktop.listDrives());
+    const idx = listed.findIndex((d) => d.path === loop);
+    assert.ok(idx >= 0, 'the loop device is in the drive list');
+    assert.equal(await page.locator('.disk').count(), listed.length, 'every disk is shown, grouped, not hidden behind a box');
+    const disk = page.locator('.disk').nth(idx);
     const row = disk.locator('.vol-whole');       // a loop device has no partitions, so the whole-disk scan is its button
     assert.equal(await row.count(), 1);
     ok('start screen, then the drive list with each disk grouped');
