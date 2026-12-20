@@ -85,3 +85,6 @@ CI runs both ways on a real Windows machine and checks the native one against `G
 
 
 `assess.cjs`: the read-only assessment. `gather()` collects evidence (reads with retries, structure and file records, a signature sample) and `decide()` is the pure rule set that turns it into a verdict, confidence, reasons and the options to offer (`test/assess.test.js`). IPC: `assess:run`, `assess:cancel`.
+
+### Assessment time limits
+Every stage of **Assess this drive** has a time limit (reading spots 2 min, file records 90 s, data sampling 60 s) and the bar and status line show which stage is running. A drive too slow to finish a stage is reported as such ("very slow, often failing") instead of hanging. A single read that the drive never answers cannot be interrupted from software; Windows will eventually time it out.

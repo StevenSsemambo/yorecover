@@ -340,8 +340,8 @@ handle('assess:run', async (event, id) => {
     try { fh = await fsp.open(drive.path, 'r'); } catch (e) { throw permissionHint(e); }
     const E = await fixdrive.loadEngine(WWW);
     const reader = new AlignedReader(fh, drive.size, drive.sector);
-    const send = (pct) => event.sender.send('repair:progress', { stage: 'assess', label: 'Assessing the drive', pct });
-    const ev = await assess.gather(reader, { E, fixdrive, target, signal: ctrl.signal, onProgress: (p) => send(p.pct), extra: () => softwareEvidence(id, target) });
+    const send = (pct, label) => event.sender.send('repair:progress', { stage: 'assess', label: label || 'Assessing the drive', pct });
+    const ev = await assess.gather(reader, { E, fixdrive, target, signal: ctrl.signal, onProgress: (p) => send(p.pct, p.stage), extra: () => softwareEvidence(id, target) });
     return { verdict: assess.decide(ev), evidence: { reads: ev.reads, files: ev.structure.files || null, issues: ev.structure.issueIds || [], hits: ev.carve.hits, windows: ev.carve.windows } };
   } catch (e) { throw (e && e.name === 'AbortError') ? e : permissionHint(e); }
   finally { assessing = null; if (fh) await fh.close().catch(() => {}); }

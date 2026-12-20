@@ -1217,7 +1217,7 @@ async function assessRun() {
   state.assessing = true;
   $('#rp-assess-go').disabled = true; $('#rp-astop').hidden = false; $('#rp-verdict').hidden = true;
   $('#rp-aprog').hidden = false; $('#rp-aprog').value = 0; $('#rp-aline').textContent = 'Looking at the drive. This only reads it and can take a few minutes…';
-  const off = D.onRepairProgress((p) => { if (p.stage === 'assess') $('#rp-aprog').value = p.pct; });
+  const off = D.onRepairProgress((p) => { if (p.stage === 'assess') { $('#rp-aprog').value = p.pct; if (p.label) $('#rp-aline').textContent = `${p.label}… ${p.pct}%. This only reads the drive. A slow or damaged drive can take a few minutes.`; } });
   try {
     const r = await D.assessRun(state.disk.id);
     state.verdict = r.verdict;

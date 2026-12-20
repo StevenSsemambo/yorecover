@@ -225,3 +225,37 @@ test('a tiny drive with data is still assessed normally (with a warning); a tiny
   assert.match(withData.offer.warnings.join(' '), /reports only 16 MB/);
   assert.equal(A.decide(ev({ drive: { size: 16 * MIB } })).id, 'controller');
 });
+
+// -- a slow drive must not hang the assessment --------------------------------------------------------------------
+
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('a very slow drive: the survey stops at its time limit and the verdict says the drive is slow', async () => {
+  const buf = pad(fixture('fat32'));
+  const r = memReader(buf, { rawRead: async () => { await sleepMs(40); } });
+  const e = await A.gather(r, { E, fixdrive, windows: 4, windowBytes: 1 * MIB, surveyMs: 300, structureMs: 300, sampleMs: 300 });
+  assert.equal(e.reads.timedOut, true);
+  assert.ok(e.reads.checked < e.reads.planned, 'it stopped early instead of reading every spot');
+  const d = A.decide(e);
+  assert.notEqual(d.confidence, 'high');
+  assert.ok(d.reasons.some((x) => /slow/i.test(x)));
+});
+
+test('a slow structure stage is cut off, reports progress, and the assessment still finishes', async () => {
+  const buf = pad(fixture('fat32'));
+  const r = memReader(buf, { read: async () => { await sleepMs(60); } });
+  const seen = [];
+  const t0 = Date.now();
+  const e = await A.gather(r, { E, fixdrive, windows: 4, windowBytes: 1 * MIB, structureMs: 400, sampleMs: 300, onProgress: (p) => seen.push(p) });
+  assert.ok(Date.now() - t0 < 20000, 'finished in bounded time');
+  assert.ok(seen.some((p) => p.pct >= 40 && p.pct <= 65 && p.stage), 'progress is reported during the structure stage');
+  assert.equal(seen[seen.length - 1].pct, 100);
+  assert.ok(e.structure.timedOut || e.structure.files || e.structure.error, 'the structure stage ended one way or another');
+});
+
+test('Stop during the structure stage still aborts the assessment', async () => {
+  const buf = pad(fixture('fat32'));
+  const ctl = new AbortController();
+  const r = memReader(buf, { read: async () => { ctl.abort(); } });
+  await assert.rejects(A.gather(r, { E, fixdrive, signal: ctl.signal, windows: 4, windowBytes: 1 * MIB }), (e) => e.name === 'AbortError');
+});
