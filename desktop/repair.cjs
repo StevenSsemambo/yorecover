@@ -111,6 +111,7 @@ function winClearScript(target) {
   const n = winDiskNumber(target.path);
   return [
     winGuard(target),
+    `if ((Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\StorageDevicePolicies' -Name WriteProtect -ErrorAction SilentlyContinue).WriteProtect -eq 1) { throw 'Windows is set to block writing to USB drives (a computer setting, not the drive). Turn that setting off first, using the fix named Windows is set to block writing to USB drives. Nothing was changed.' }`,
     `if ($d.IsOffline) { Set-Disk -Number ${n} -IsOffline $false }`,
     `if ($d.IsReadOnly) { Set-Disk -Number ${n} -IsReadOnly $false }`,
     `$d = Get-Disk -Number ${n}`,
@@ -130,6 +131,7 @@ function winFormatScript(target, { fsName, full, limitBytes = 0 }) {
     `$p = New-Partition -DiskNumber ${n} ${limitBytes ? `-Size ${Math.floor(limitBytes)}` : '-UseMaximumSize'} -AssignDriveLetter`,
     `$null = Format-Volume -Partition $p -FileSystem ${fsWin} -NewFileSystemLabel ${psq(LABEL)} -Full:$${full ? 'true' : 'false'} -Confirm:$false`,
     `$q = @(Get-Partition -DiskNumber ${n} | Where-Object { $_.DriveLetter })`,
+    `try { Optimize-Volume -DriveLetter $q[$q.Count - 1].DriveLetter -ReTrim -ErrorAction Stop | Out-Null } catch { }`,   // tells the drive everything is free (what SD formatters do); drives that cannot do it just skip
     `Write-Output ('LETTER=' + $q[$q.Count - 1].DriveLetter)`,
   ].join('\n');
 }
@@ -155,6 +157,7 @@ function linuxPlan(target, { fsName, mountDir, limitBytes = 0 }) {
   const cmds = [];
   for (const p of target.partitions || []) if (p.devicePath) cmds.push({ id: 'unmount', ignoreFail: true, cmd: ['umount', p.devicePath] });
   cmds.push({ id: 'unmount', ignoreFail: true, cmd: ['umount', dev] });
+  cmds.push({ id: 'discard', ignoreFail: true, cmd: ['blkdiscard', dev] });   // tell the flash everything is free (resets its mapping, like an SD formatter); skipped when unsupported
   cmds.push({ id: 'wipe', cmd: ['wipefs', '--all', '--force', dev] });
   cmds.push({ id: 'partition', cmd: ['parted', '--script', dev, 'mklabel', 'msdos', 'mkpart', 'primary', fsName === 'fat32' ? 'fat32' : 'ntfs', '1MiB', limitBytes ? `${1 + Math.floor(limitBytes / MIB)}MiB` : '100%'] });
   cmds.push({ id: 'settle', ignoreFail: true, cmd: ['udevadm', 'settle'] });

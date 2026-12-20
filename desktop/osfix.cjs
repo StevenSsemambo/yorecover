@@ -8,6 +8,7 @@
 const repair = require('./repair.cjs');
 const { winGuard, psq, winDiskNumber } = repair;
 
+const WP_KEY = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\StorageDevicePolicies';   // WriteProtect=1 blocks writing to every USB drive on the computer
 const SKIP_TYPES = /^(reserved|system|recovery|msr)$/i;
 const MIN_VOLUME = 1024 * 1024;
 
@@ -21,17 +22,23 @@ function winStateScript(target) {
     winGuard(target),
     `Write-Output ('OFFLINE=' + $d.IsOffline)`,
     `Write-Output ('READONLY=' + $d.IsReadOnly)`,
-    `Get-Partition -DiskNumber ${n} -ErrorAction SilentlyContinue | ForEach-Object { Write-Output ('PART=' + $_.PartitionNumber + '|' + $(if ([int]$_.DriveLetter -gt 0) { [string]$_.DriveLetter } else { '' }) + '|' + $_.Type + '|' + $_.Size) }`,
+    `Write-Output ('OFFLINEREASON=' + $d.OfflineReason)`,
+    `Write-Output ('STYLE=' + $d.PartitionStyle)`,
+    `Write-Output ('WPREG=' + (Get-ItemProperty -Path '${WP_KEY}' -Name WriteProtect -ErrorAction SilentlyContinue).WriteProtect)`,
+    `Get-Partition -DiskNumber ${n} -ErrorAction SilentlyContinue | ForEach-Object { Write-Output ('PART=' + $_.PartitionNumber + '|' + $(if ([int]$_.DriveLetter -gt 0) { [string]$_.DriveLetter } else { '' }) + '|' + $_.Type + '|' + $_.Size + '|' + $_.IsReadOnly) }`,
   ].join('\n');
 }
 
 function parseWinState(out) {
-  const st = { offline: false, readOnly: false, parts: [] };
+  const st = { offline: false, readOnly: false, collision: false, regWriteProtect: false, style: '', parts: [] };
   for (const line of String(out).split(/\r?\n/)) {
     let m;
     if ((m = /^OFFLINE=(True|False)/i.exec(line))) st.offline = /true/i.test(m[1]);
     else if ((m = /^READONLY=(True|False)/i.exec(line))) st.readOnly = /true/i.test(m[1]);
-    else if ((m = /^PART=(\d+)\|([A-Za-z]?)\|([^|]*)\|(\d+)/.exec(line))) st.parts.push({ number: Number(m[1]), letter: m[2].toUpperCase(), type: m[3], size: Number(m[4]) });
+    else if ((m = /^OFFLINEREASON=(.*)$/i.exec(line))) st.collision = /collision/i.test(m[1]);
+    else if ((m = /^STYLE=(.*)$/i.exec(line))) st.style = m[1].trim();
+    else if ((m = /^WPREG=(\d*)/i.exec(line))) st.regWriteProtect = m[1] === '1';
+    else if ((m = /^PART=(\d+)\|([A-Za-z]?)\|([^|]*)\|(\d+)(?:\|(True|False))?/.exec(line))) st.parts.push({ number: Number(m[1]), letter: m[2].toUpperCase(), type: m[3], size: Number(m[4]), readOnly: /true/i.test(m[5] || '') });
   }
   return st;
 }
@@ -39,9 +46,13 @@ function parseWinState(out) {
 function winFixScript(target, issue, state) {
   const n = winDiskNumber(target.path);
   const head = [winGuard(target)];
-  if (issue.id === 'offline') return [...head, `Set-Disk -Number ${n} -IsOffline $false`, `if ((Get-Disk -Number ${n}).IsOffline) { throw 'Windows kept the disk offline.' }`, `Write-Output 'DONE'`].join('\n');
+  if (issue.id === 'offline') return [...head, `if ($d.OfflineReason -eq 'Collision') { if ($d.PartitionStyle -eq 'GPT') { Set-Disk -Number ${n} -Guid ([guid]::NewGuid()) } else { Set-Disk -Number ${n} -Signature (Get-Random -Minimum 1 -Maximum 2147483647) } }`, `Set-Disk -Number ${n} -IsOffline $false`, `if ((Get-Disk -Number ${n}).IsOffline) { throw 'Windows kept the disk offline.' }`, `Write-Output 'DONE'`].join('\n');
   if (issue.id === 'readonly') return [...head, `if ($d.IsOffline) { Set-Disk -Number ${n} -IsOffline $false }`, `Set-Disk -Number ${n} -IsReadOnly $false`, `if ((Get-Disk -Number ${n}).IsReadOnly) { throw 'The drive is still read-only. If it has a small lock switch, slide it to unlock and plug it in again.' }`, `Write-Output 'DONE'`].join('\n');
-  const m = /^noletter-(\d+)$/.exec(issue.id);
+  if (issue.id === 'regwriteprotect') return [...head, `try { Set-ItemProperty -Path '${WP_KEY}' -Name WriteProtect -Value 0 -ErrorAction Stop } catch { throw 'Windows refused to change this setting. Close YoRecover, right-click it and choose Run as administrator.' }`, `if ((Get-ItemProperty -Path '${WP_KEY}' -Name WriteProtect).WriteProtect -ne 0) { throw 'The setting was changed back by a policy on this computer, which only its administrator can change.' }`, `Write-Output 'DONE'`].join('\n');
+  if (issue.id === 'resetusb') return [...head, `$id = (Get-CimInstance Win32_DiskDrive -Filter 'Index=${n}').PNPDeviceID`, `if (-not $id) { throw 'Windows does not list a connection to restart for this drive.' }`, `try { Disable-PnpDevice -InstanceId $id -Confirm:$false -ErrorAction Stop; Start-Sleep -Seconds 3; Enable-PnpDevice -InstanceId $id -Confirm:$false -ErrorAction Stop } catch { throw 'Windows refused to restart the connection. Run YoRecover as administrator, or unplug the drive and plug it back in.' }`, `Start-Sleep -Seconds 2`, `Write-Output 'DONE'`].join('\n');
+  let m = /^volreadonly-(\d+)$/.exec(issue.id);
+  if (m) return [...head, `Set-Partition -DiskNumber ${n} -PartitionNumber ${Number(m[1])} -IsReadOnly $false`, `if ((Get-Partition -DiskNumber ${n} -PartitionNumber ${Number(m[1])}).IsReadOnly) { throw 'The partition is still read-only.' }`, `Write-Output 'DONE'`].join('\n');
+  m = /^noletter-(\d+)$/.exec(issue.id);
   if (m) return [...head, `Add-PartitionAccessPath -DiskNumber ${n} -PartitionNumber ${Number(m[1])} -AssignDriveLetter`, `Write-Output 'DONE'`].join('\n');
   throw new Error('Unknown fix');
 }
@@ -79,31 +90,37 @@ async function readState(target, ex = defaultEx()) {
 /** Pure: what is wrong, from the state. Every item here can be fixed without erasing. */
 function diagnoseState(state) {
   const issues = [];
-  if (state.offline) issues.push({ id: 'offline', title: 'The drive is switched off in Windows (offline)', detail: 'Windows is keeping the drive disconnected, so it cannot be opened. Switching it back on changes nothing on the drive.' });
+  if (state.offline) issues.push(state.collision
+    ? { id: 'offline', title: 'The drive is switched off because its ID clashes with another disk', detail: 'Two disks have the same signature, so Windows keeps one offline. This gives the drive a new signature (4 bytes in its first sector) and switches it on. Your files are not touched.' }
+    : { id: 'offline', title: 'The drive is switched off in Windows (offline)', detail: 'Windows is keeping the drive disconnected, so it cannot be opened. Switching it back on changes nothing on the drive.' });
+  if (state.regWriteProtect) issues.push({ id: 'regwriteprotect', title: 'Windows is set to block writing to USB drives', detail: 'A computer setting (WriteProtect) makes every USB drive read-only, whatever the drive is. This turns that setting off for this computer. If your school or office controls this computer, they may have set it on purpose.' });
   if (state.readOnly) issues.push({ id: 'readonly', title: 'The drive is marked read-only', detail: 'It can be read but nothing can be saved or repaired. If it has a small lock switch, slide it to unlock first. Otherwise this software flag can be cleared.' });
   if (state.platform === 'win32') {
     for (const p of state.parts) {
+      if (p.readOnly && !SKIP_TYPES.test(p.type)) issues.push({ id: `volreadonly-${p.number}`, title: `A partition is marked read-only${p.letter ? ` (${p.letter}:)` : ''}`, detail: 'Nothing can be saved to it. This clears the flag on the partition. Your files are not touched.' });
       if (!p.letter && !SKIP_TYPES.test(p.type) && p.size >= MIN_VOLUME) issues.push({ id: `noletter-${p.number}`, title: `A partition has no drive letter (${(p.size / 1e9).toFixed(1)} GB)`, detail: 'Without a letter it does not show in File Explorer. Giving it one changes nothing on the drive.' });
     }
   }
   return issues;
 }
 
+const RESET_USB = { id: 'resetusb', title: 'Restart the USB connection', detail: 'Switches the drive\'s connection off and on, as if it was unplugged and plugged in. It helps when a drive keeps disappearing or shows up as unknown. Nothing is written to the drive.' };
+
 async function diagnose(target, ex = defaultEx()) {
   const state = await readState(target, ex);
   const issues = diagnoseState(state);
-  return { state, issues, volumes: state.parts.filter((p) => p.letter || p.devicePath).map((p) => p.letter ? `${p.letter}:` : p.devicePath) };
+  return { state, issues, tools: state.platform === 'win32' ? [RESET_USB] : [], volumes: state.parts.filter((p) => p.letter || p.devicePath).map((p) => p.letter ? `${p.letter}:` : p.devicePath) };
 }
 
 async function applyQuick(target, issueId, ex = defaultEx()) {
   const before = await readState(target, ex);
-  const issue = diagnoseState(before).find((i) => i.id === issueId);
+  const issue = diagnoseState(before).find((i) => i.id === issueId) || (issueId === 'resetusb' && target.platform === 'win32' ? RESET_USB : null);
   if (!issue) throw Object.assign(new Error('That problem is no longer found on the drive, so nothing was changed.'), { code: 'REFUSED' });
   if (target.platform === 'win32') await ex.ps(winFixScript(target, issue, before), 60000);
   else if (issue.id === 'readonly') await ex.cmd('blockdev', ['--setrw', target.path], 15000);
   else throw Object.assign(new Error('This fix is for Windows.'), { code: 'REFUSED' });
   const after = await diagnose(target, ex);
-  return { fixed: !after.issues.some((i) => i.id === issue.id), after };
+  return { fixed: issue.id === 'resetusb' ? true : !after.issues.some((i) => i.id === issue.id), after };
 }
 
 // -- file-system check and repair ----------------------------------------------------------------------------------

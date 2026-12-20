@@ -108,3 +108,75 @@ test('linux read-only flag: cleared with blockdev --setrw and checked again', as
   assert.equal(r.fixed, true);
   assert.ok(log.some((l) => l.join(' ') === 'blockdev --setrw /dev/sdb'));
 });
+
+// -- the extra software repairs ---------------------------------------------------------------------------------
+
+test('state parsing: the new fields, and old output without them still works', () => {
+  const st = o.parseWinState('OFFLINE=True\r\nREADONLY=False\r\nOFFLINEREASON=Collision\r\nSTYLE=MBR\r\nWPREG=1\r\nPART=1|E|IFS|15000000000|True\r\nPART=2||IFS|2000000');
+  assert.equal(st.collision, true); assert.equal(st.regWriteProtect, true); assert.equal(st.style, 'MBR');
+  assert.equal(st.parts[0].readOnly, true); assert.equal(st.parts[1].readOnly, false);
+  const old = o.parseWinState('OFFLINE=False\r\nREADONLY=False\r\nPART=1|E|IFS|15000000000');
+  assert.equal(old.regWriteProtect, false); assert.equal(old.collision, false); assert.equal(old.parts[0].readOnly, false);
+  assert.equal(o.parseWinState('WPREG=\r\nWPREG=0').regWriteProtect, false, 'an empty or zero value is not a block');
+});
+
+test('diagnosis: registry write-protect, read-only partition and signature clash are each named plainly', () => {
+  const ids = (st) => o.diagnoseState({ platform: 'win32', offline: false, readOnly: false, collision: false, regWriteProtect: false, parts: [{ number: 1, letter: 'E', type: 'IFS', size: 15e9, readOnly: false }], ...st });
+  assert.deepEqual(ids({ regWriteProtect: true }).map((i) => i.id), ['regwriteprotect']);
+  assert.match(ids({ regWriteProtect: true })[0].detail, /every USB drive/);
+  assert.deepEqual(ids({ parts: [{ number: 1, letter: 'E', type: 'IFS', size: 15e9, readOnly: true }] }).map((i) => i.id), ['volreadonly-1']);
+  const c = ids({ offline: true, collision: true });
+  assert.equal(c[0].id, 'offline'); assert.match(c[0].title, /ID clashes/);
+  assert.match(ids({ offline: true })[0].title, /offline/);
+  assert.deepEqual(ids({ parts: [{ number: 2, letter: '', type: 'Reserved', size: 16e6, readOnly: true }] }).map((i) => i.id), [], 'system partitions are left alone');
+});
+
+test('the new fix scripts: guarded, single-quoted, balanced, and change only what they say', () => {
+  const issues = [{ id: 'regwriteprotect' }, { id: 'resetusb' }, { id: 'volreadonly-1' }, { id: 'offline' }];
+  for (const i of issues) {
+    const s = o.winFixScript(win, i);
+    assert.equal(s.includes('"'), false, i.id);
+    for (const [a, b] of [['{', '}'], ['(', ')'], ['[', ']']]) assert.equal(s.split(a).length, s.split(b).length, i.id + a + b);
+    assert.equal((s.match(/'/g) || []).length % 2, 0, i.id);
+    assert.match(s, /IsSystem -or \$d\.IsBoot/);
+    assert.ok(s.indexOf('IsSystem') < s.search(/Set-ItemProperty|Disable-PnpDevice|Set-Partition|Set-Disk/), i.id + ': guard first');
+  }
+  assert.match(o.winFixScript(win, { id: 'regwriteprotect' }), /StorageDevicePolicies' -Name WriteProtect -Value 0/);
+  assert.match(o.winFixScript(win, { id: 'resetusb' }), /Win32_DiskDrive -Filter 'Index=2'.*\n.*\n.*Disable-PnpDevice.*Enable-PnpDevice/s);
+  assert.match(o.winFixScript(win, { id: 'volreadonly-1' }), /Set-Partition -DiskNumber 2 -PartitionNumber 1 -IsReadOnly \$false/);
+  const off = o.winFixScript(win, { id: 'offline' });
+  assert.match(off, /OfflineReason -eq 'Collision'.*Set-Disk -Number 2 -Guid.*Set-Disk -Number 2 -Signature/s);
+  assert.ok(off.indexOf('Collision') < off.indexOf('-IsOffline $false'), 'the clash is resolved before the disk is switched on');
+});
+
+function fakeWin2(state) {
+  const log = []; const st = { offline: false, readOnly: false, reason: '', wp: 0, ro: false, ...state };
+  const out = () => [`OFFLINE=${st.offline ? 'True' : 'False'}`, 'READONLY=False', `OFFLINEREASON=${st.reason}`, 'STYLE=MBR', `WPREG=${st.wp}`, `PART=1|E|IFS|15000000000|${st.ro ? 'True' : 'False'}`].join('\r\n');
+  return { log, st, ex: { ps: async (s) => {
+    log.push(s);
+    if (/OFFLINE=/.test(s)) return out();
+    if (/Set-ItemProperty/.test(s)) st.wp = 0;
+    if (/Set-Partition .*IsReadOnly/.test(s)) st.ro = false;
+    if (/-IsOffline \$false/.test(s)) st.offline = false;
+    return 'DONE';
+  }, cmd: async () => '' } };
+}
+
+test('each new fix runs once and the drive is looked at again', async () => {
+  for (const [state, id] of [[{ wp: 1 }, 'regwriteprotect'], [{ ro: true }, 'volreadonly-1'], [{ offline: true, reason: 'Collision' }, 'offline']]) {
+    const f = fakeWin2(state);
+    const r = await o.applyQuick(win, id, f.ex);
+    assert.equal(r.fixed, true, id); assert.equal(r.after.issues.length, 0, id);
+  }
+});
+
+test('restart the USB connection: offered on Windows only, always allowed, never reported as a failed fix', async () => {
+  const f = fakeWin2({});
+  const d = await o.diagnose(win, f.ex);
+  assert.deepEqual(d.tools.map((t) => t.id), ['resetusb']);
+  assert.deepEqual((await o.diagnose(lin, { ps: async () => '', cmd: async () => '0' })).tools, []);
+  const r = await o.applyQuick(win, 'resetusb', f.ex);
+  assert.equal(r.fixed, true);
+  assert.equal(f.log.filter((s) => /Disable-PnpDevice/.test(s)).length, 1);
+  await assert.rejects(o.applyQuick(lin, 'resetusb', { ps: async () => '', cmd: async () => '0' }), /no longer found|Windows/);
+});

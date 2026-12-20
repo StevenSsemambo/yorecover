@@ -116,10 +116,11 @@ test('windows scripts cannot be steered by a crafted path or size', () => {
 test('linux plan: unmount, wipe, partition, format, mount, in that order, with the right partition name', () => {
   const t = { path: '/dev/sdb', partitions: [{ devicePath: '/dev/sdb1' }], platform: 'linux' };
   const p = R.linuxPlan(t, { fsName: 'exfat', mountDir: '/tmp/m' });
-  assert.deepEqual(p.cmds.map((c) => c.id), ['unmount', 'unmount', 'wipe', 'partition', 'settle', 'reread', 'format', 'mount']);
-  assert.deepEqual(p.cmds[2].cmd, ['wipefs', '--all', '--force', '/dev/sdb']);
-  assert.deepEqual(p.cmds[6].cmd, ['mkfs.exfat', '-n', 'FLASHDISK', '/dev/sdb1']);
-  assert.deepEqual(R.linuxPlan(t, { fsName: 'fat32', mountDir: '/tmp/m' }).cmds[6].cmd, ['mkfs.vfat', '-F', '32', '-n', 'FLASHDISK', '/dev/sdb1']);
+  assert.deepEqual(p.cmds.map((c) => c.id), ['unmount', 'unmount', 'discard', 'wipe', 'partition', 'settle', 'reread', 'format', 'mount']);
+  assert.deepEqual(p.cmds[2].cmd, ['blkdiscard', '/dev/sdb']);
+  assert.deepEqual(p.cmds[3].cmd, ['wipefs', '--all', '--force', '/dev/sdb']);
+  assert.deepEqual(p.cmds[7].cmd, ['mkfs.exfat', '-n', 'FLASHDISK', '/dev/sdb1']);
+  assert.deepEqual(R.linuxPlan(t, { fsName: 'fat32', mountDir: '/tmp/m' }).cmds[7].cmd, ['mkfs.vfat', '-F', '32', '-n', 'FLASHDISK', '/dev/sdb1']);
   assert.equal(R.partPath('/dev/mmcblk0'), '/dev/mmcblk0p1');
   assert.equal(R.partPath('/dev/sdc'), '/dev/sdc1');
   for (const c of p.cmds) for (const a of c.cmd) assert.equal(typeof a, 'string');
@@ -348,8 +349,8 @@ test('repair on Linux: the commands run in order, the disk is remounted for the 
   const res = await R.repairDrive(t, { mode: 'quick' }, deps);
   assert.equal(res.ok, true);
   const order = deps.log.map((l) => l.split(' ')[0]);
-  assert.deepEqual(order.slice(0, 8), ['umount', 'umount', 'wipefs', 'parted', 'udevadm', 'partprobe', 'mkfs.exfat', 'mount']);
-  assert.deepEqual(order.slice(8), ['umount', 'mount', 'umount', 'rmdir'], 'remount for the read-back, then release');
+  assert.deepEqual(order.slice(0, 9), ['umount', 'umount', 'blkdiscard', 'wipefs', 'parted', 'udevadm', 'partprobe', 'mkfs.exfat', 'mount']);
+  assert.deepEqual(order.slice(9), ['umount', 'mount', 'umount', 'rmdir'], 'remount for the read-back, then release');
 });
 
 test('repair on Linux: a missing tool gives an install hint; a failed format says the drive was erased', async () => {
@@ -394,4 +395,13 @@ test('repair: a nonsense size is refused before anything is touched', async () =
     await assert.rejects(R.repairDrive(winTarget(), { limitBytes: bad }, deps), /not valid/);
     assert.deepEqual(deps.log, []);
   }
+});
+
+test('rebuild: the discard step is optional (a drive that cannot do it is still erased), the registry write-protect is named, Windows retrims after the format', () => {
+  const p = R.linuxPlan({ path: '/dev/sdb', partitions: [] }, { fsName: 'exfat', mountDir: '/mnt/x' });
+  assert.equal(p.cmds.find((c) => c.id === 'discard').ignoreFail, true);
+  const t = { path: '\\\\.\\PhysicalDrive2', size: 15700000000, platform: 'win32' };
+  assert.match(R.winClearScript(t), /StorageDevicePolicies.*WriteProtect.*-eq 1\) \{ throw 'Windows is set to block writing to USB drives/);
+  assert.ok(R.winClearScript(t).indexOf('WriteProtect') < R.winClearScript(t).indexOf('Clear-Disk'), 'checked before anything is erased');
+  assert.match(R.winFormatScript(t, { fsName: 'exfat', full: false }), /Optimize-Volume .* -ReTrim -ErrorAction Stop \| Out-Null \} catch \{ \}/);
 });

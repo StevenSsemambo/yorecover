@@ -1115,6 +1115,7 @@ async function osCheck() {
     list.replaceChildren(...(d.issues.length ? d.issues.map((i) => el('li', 'good', `${i.title}. ${i.detail}`)) : [el('li', null, 'No switch or letter problem was found.')]));
     acts.append(...d.issues.map((i) => osBtn(`Fix this: ${i.title}`, 'btn-gold', () => osApply(i))));
     acts.append(osBtn('Check the file system', 'btn-line', () => osFs(false)));
+    for (const t of d.tools || []) acts.append(osBtn(t.title, 'btn-line', () => osApply(t)));
     result = d;
   } catch (e) {
     list.replaceChildren(el('li', 'bad', e.message || 'The drive could not be checked.'));
