@@ -104,4 +104,4 @@ async function undoFix(target, undoId, { undoDir, open = fsp.open, force = false
   try { return await undoWrites(fh, file, { force }); } finally { await fh.close().catch(() => {}); }
 }
 
-module.exports = { diagnoseDrive, applyFix, undoFix, undoIdOk, FixRefused, loadEngine };
+module.exports = { diagnoseDrive, applyFix, undoFix, undoIdOk, FixRefused, loadEngine, sourceOf };

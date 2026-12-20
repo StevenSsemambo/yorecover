@@ -22,7 +22,16 @@
     <div class="rp-body">
       <section id="rp-a">
         <p class="rp-drive" id="rp-drive"></p>
+        <div id="rp-assess" class="rp-assess">
+          <p class="rp-hint">Start here. This looks at the drive in several ways without changing anything, then tells you what is worth doing: recover your files, rebuild the drive, or stop because it is a hardware fault.</p>
+          <div class="rp-arow"><button class="btn btn-gold" id="rp-assess-go" type="button">Assess this drive</button><button class="btn btn-line" id="rp-astop" type="button" hidden>Stop</button></div>
+          <progress id="rp-aprog" max="100" value="0" hidden></progress>
+          <p class="rp-hint" id="rp-aline" aria-live="polite"></p>
+          <div class="rp-verdict" id="rp-verdict" aria-live="polite" hidden></div>
+        </div>
         <div class="rp-hw" id="rp-hw" role="alert" hidden></div>
+        <details id="rp-tools" class="rp-tools">
+        <summary>All tools, step by step (advanced)</summary>
         <div id="rp-groupA">
           <h3 class="rp-group"><span>A</span> Safe: only looks, changes nothing</h3>
           <div class="rp-step">
@@ -65,6 +74,7 @@
         </div>
         <div id="rp-groupC">
           <h3 class="rp-group"><span>C</span> Last resort: erases the drive</h3>
+          <label class="rp-giveup" id="rp-giveup-row" hidden><input type="checkbox" id="rp-giveup"> <span>The assessment found files that can probably be recovered. I am giving them up and want the drive erased anyway.</span></label>
           <p id="rp-erase-intro">Only if the fixes above did not help. Setting the drive up fresh erases everything on it, does <strong>not</strong> bring files back, and then tests that it stores data correctly. Try recovering your files first.</p>
           <div class="rp-step" id="rp-modestep">
           <h3>How thorough</h3>
@@ -87,6 +97,7 @@
         </div>
       
       </div>
+        </details>
       </section>
       <section id="rp-b" hidden>
         <progress id="rp-prog" max="100" value="0"></progress>

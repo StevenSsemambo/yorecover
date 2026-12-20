@@ -19,6 +19,7 @@ const fixdrive = require('./fixdrive.cjs');
 const shortcutfix = require('./shortcutfix.cjs');
 const osfix = require('./osfix.cjs');
 const triage = require('./triage.cjs');
+const assess = require('./assess.cjs');
 
 const ORIGIN = 'app://yorecover';
 const WWW = path.join(__dirname, 'www');
@@ -309,6 +310,44 @@ handle('repair:health', async (event, id) => {
     return { ...h, lines: repair.describeHealth(h), hardware: triage.combine(triage.classifyHealth(h), triage.classifyDrive(drive)) };
   } catch (e) { throw permissionHint(e); } finally { await fh.close().catch(() => {}); }
 });
+
+// -- assess this drive (read-only) -----------------------------------------------------------------------------
+// Reads the drive in several ways and returns ONE verdict that decides which options the person is offered. It never
+// writes. The OS-level checks (switches, letters, the shortcut virus) are added as evidence when they can be run.
+
+let assessing = null;
+
+async function softwareEvidence(id, target) {
+  const out = { softwareIssues: [], virus: 0 };
+  try { out.softwareIssues = (await osfix.diagnose(target)).issues.map((i) => i.title); } catch { /* not available here */ }
+  if (process.platform === 'win32') {
+    try {
+      const layer = shortcutfix.winLayer();
+      for (const root of await shortcutRoots(id)) { const r = await shortcutfix.scan(layer, root); out.virus += r.quarantine.length + r.unhide.length; }
+    } catch { /* no drive letter, or not readable */ }
+  }
+  return out;
+}
+
+handle('assess:run', async (event, id) => {
+  const drive = knownDrive(id);
+  const target = repair.checkTarget(drive, drive, { platform: process.platform, allowLoop: allowLoop() });
+  if (assessing) throw Object.assign(new Error('The drive is already being assessed.'), { code: 'REFUSED' });
+  const ctrl = new AbortController();
+  assessing = ctrl;
+  let fh;
+  try {
+    try { fh = await fsp.open(drive.path, 'r'); } catch (e) { throw permissionHint(e); }
+    const E = await fixdrive.loadEngine(WWW);
+    const reader = new AlignedReader(fh, drive.size, drive.sector);
+    const send = (pct) => event.sender.send('repair:progress', { stage: 'assess', label: 'Assessing the drive', pct });
+    const ev = await assess.gather(reader, { E, fixdrive, target, signal: ctrl.signal, onProgress: (p) => send(p.pct), extra: () => softwareEvidence(id, target) });
+    return { verdict: assess.decide(ev), evidence: { reads: ev.reads, files: ev.structure.files || null, issues: ev.structure.issueIds || [], hits: ev.carve.hits, windows: ev.carve.windows } };
+  } catch (e) { throw (e && e.name === 'AbortError') ? e : permissionHint(e); }
+  finally { assessing = null; if (fh) await fh.close().catch(() => {}); }
+});
+
+handle('assess:cancel', async () => { if (assessing) assessing.abort(); return true; });
 
 handle('repair:run', async (event, id, opts) => {
   const o = opts || {};

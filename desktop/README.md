@@ -83,3 +83,5 @@ Under a scanned drive, **Fix this drive** erases and sets up a flash disk or mem
 The list is made by `yodrives.exe` (source in `native/yodrives`), a small program that asks Windows's storage drivers directly, in milliseconds, with a time limit per drive. If it is missing or fails, the app asks PowerShell instead, in one process. Every attempt and how long each step took is written to `drive-list.log` in the app's data folder (the error message shows the exact path). Send that file when reporting a problem. Setting the environment variable `YORECOVER_DRIVELIST=ps` forces the PowerShell way, to compare the two.
 CI runs both ways on a real Windows machine and checks the native one against `Get-Disk` and `Get-Partition` (`test/windows_live.cjs`). It has not yet been run with a damaged flash disk plugged in.
 
+
+`assess.cjs`: the read-only assessment. `gather()` collects evidence (reads with retries, structure and file records, a signature sample) and `decide()` is the pure rule set that turns it into a verdict, confidence, reasons and the options to offer (`test/assess.test.js`). IPC: `assess:run`, `assess:cancel`.

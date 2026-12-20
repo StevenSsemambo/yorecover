@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld('yorecoverDesktop', {
   repairHealth: (id) => call('repair:health', id),
   repairRun: (id, opts) => call('repair:run', id, opts),
   repairCancel: () => call('repair:cancel'),
+  assessRun: (id) => call('assess:run', id),
+  assessCancel: () => call('assess:cancel'),
   osDiagnose: (id) => call('os:diagnose', id),
   osFix: (id, issueId) => call('os:fix', id, issueId),
   osFsCheck: (id, fix) => call('os:fscheck', id, fix === true),

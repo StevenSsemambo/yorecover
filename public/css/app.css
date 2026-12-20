@@ -598,3 +598,22 @@ html.no-splash .splash { display: none; }
 .rp-hw p { margin: .4rem 0 0; }
 .rp-hw ul { margin: .5rem 0 0; padding-left: 1.2rem; }
 #rp-real { margin-top: .8rem; }
+
+.rp-assess { margin: .2rem 0 1rem; }
+.rp-arow { display: flex; gap: .6rem; flex-wrap: wrap; }
+.rp-verdict { margin-top: .9rem; padding: 1rem 1.1rem; border-radius: 12px; border: 2px solid var(--line, #c9d3cc); }
+.rp-verdict h3 { margin: 0; font-size: 1.1rem; }
+.rp-vhead { display: flex; justify-content: space-between; align-items: baseline; gap: .8rem; flex-wrap: wrap; }
+.rp-conf { font-size: .82rem; padding: .1rem .55rem; border-radius: 999px; background: rgba(0,0,0,.07); }
+.rp-vwarn { font-weight: 600; }
+.rp-vacts { display: flex; flex-direction: column; align-items: stretch; gap: .5rem; margin: .8rem 0; }
+.rp-vacts .btn { text-align: left; white-space: normal; }
+.rp-vacts .rp-main { font-size: 1.05rem; padding: .8rem 1rem; }
+.rp-v-recover { border-color: #2e7d4f; background: color-mix(in srgb, #2e7d4f 8%, transparent); }
+.rp-v-rebuild { border-color: #b88a14; background: color-mix(in srgb, #b88a14 9%, transparent); }
+.rp-v-stop { border-color: var(--bad, #b3261e); background: color-mix(in srgb, var(--bad, #b3261e) 8%, transparent); }
+.rp-v-unsure { border-color: #6b7a85; }
+.rp-why { margin-top: .6rem; }
+.rp-tools { margin-top: 1rem; border-top: 1px solid var(--line, #c9d3cc); padding-top: .6rem; }
+.rp-tools > summary { cursor: pointer; font-weight: 600; padding: .3rem 0; }
+.rp-giveup { display: flex; gap: .6rem; align-items: flex-start; margin: .6rem 0; padding: .6rem .8rem; border: 2px solid var(--bad, #b3261e); border-radius: 10px; }

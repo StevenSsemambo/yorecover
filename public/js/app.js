@@ -1006,7 +1006,8 @@ function updateRepairNudge() {
 
 function repairReady() {
   const running = state.repairRunning;
-  $('#rp-go').disabled = running || !($('#rp-ack').checked && $('#rp-word').value === 'ERASE');
+  const giveUp = $('#rp-giveup-row').hidden || $('#rp-giveup').checked;       // files probably still there: say so out loud first
+  $('#rp-go').disabled = running || !($('#rp-ack').checked && $('#rp-word').value === 'ERASE' && giveUp);
 }
 
 function openRepair() {
@@ -1018,6 +1019,9 @@ function openRepair() {
   $('#rp-hlines').replaceChildren(); $('#rp-hprog').hidden = true;
   $('#rp-flines').replaceChildren(); $('#rp-fissues').replaceChildren(); $('#rp-fprog').hidden = true; $('#rp-fixcheck').disabled = false;
   $('#rp-undo').hidden = true; $('#rp-real').hidden = true; state.fix = null; state.realSize = false;
+  state.verdict = null; state.assessing = false;
+  $('#rp-verdict').hidden = true; $('#rp-verdict').replaceChildren(); $('#rp-aline').textContent = ''; $('#rp-aprog').hidden = true; $('#rp-astop').hidden = true; $('#rp-assess-go').disabled = false;
+  $('#rp-tools').open = false; $('#rp-giveup-row').hidden = true; $('#rp-giveup').checked = false;
   $('#rp-hw').hidden = true; $('#rp-hw').replaceChildren(); $('#rp-summary').replaceChildren(); $('#rp-all').disabled = false;
   for (const g of ['#rp-groupA', '#rp-groupB', '#rp-modestep']) $(g).hidden = false;
   $('#rp-erase-intro').innerHTML = 'Only if the fixes above did not help. Setting the drive up fresh erases everything on it, does <strong>not</strong> bring files back, and then tests that it stores data correctly. Try recovering your files first.'; $('#rp-oslines').replaceChildren(); $('#rp-osacts').replaceChildren(); $('#rp-oscheck').disabled = false;
@@ -1026,7 +1030,7 @@ function openRepair() {
   $('#rp-fs').querySelector('option[value=fat32]').disabled = !info.fat32;
   $('#rp-fs').value = 'exfat';
   document.querySelector('input[name=rp-mode][value=quick]').checked = true;
-  $('#rp-go').hidden = false; $('#rp-cancel').hidden = false; $('#rp-close').hidden = false;
+  $('#rp-go').hidden = true; $('#rp-cancel').hidden = false; $('#rp-close').hidden = false;          // the erase button only appears once the erase step is opened
   $('#rp-stop').hidden = true; $('#rp-done').hidden = true; $('#rp-health').disabled = false;
   state.repairRunning = false;
   repairReady();
@@ -1150,6 +1154,74 @@ async function osFs(fix) {
   } catch (e) {
     state.repairRunning = false;
     list.replaceChildren(el('li', 'bad', (e && e.message) || 'The check did not work.'));
+  }
+}
+
+// ---- assess this drive: ONE verdict decides which options the person is offered ----
+
+const CONFIDENCE = { high: 'Confident', medium: 'Fairly sure', low: 'Not certain' };
+const DATA_VERDICTS = ['recover', 'recover-partial', 'copy-only'];
+
+function renderVerdict(v) {
+  const box = $('#rp-verdict');
+  box.className = `rp-verdict rp-v-${v.action}`;
+  const head = el('div', 'rp-vhead');
+  head.append(el('h3', null, v.title), el('span', 'rp-conf', CONFIDENCE[v.confidence] || ''));
+  box.replaceChildren(head, el('p', null, v.summary));
+  for (const w of v.offer.warnings) box.append(el('p', 'rp-vwarn', w));
+  const acts = el('div', 'rp-vacts');
+  if (v.offer.primary.id !== 'none') acts.append(osBtn(v.offer.primary.label, 'btn-gold rp-main', () => takeOption(v, v.offer.primary.id)));
+  for (const o of v.offer.others) acts.append(osBtn(o.label, 'btn-line', () => takeOption(v, o.id)));
+  if (acts.childNodes.length) box.append(acts);
+  if (v.steps && v.steps.length) { const ul = el('ul', null); for (const t of v.steps) ul.append(el('li', null, t)); box.append(ul); }
+  const why = el('details', 'rp-why');
+  why.append(el('summary', null, 'Why we think this'));
+  const ul = el('ul', null); for (const t of v.reasons) ul.append(el('li', null, t)); why.append(ul);
+  why.append(el('p', 'rp-hint', 'This only reads the drive. It looks at a sample spread across the whole drive, so it is a strong sign, not a guarantee.'));
+  box.append(why);
+  box.hidden = false;
+}
+
+async function assessRun() {
+  if (!state.disk || state.repairRunning || state.assessing) return;
+  state.assessing = true;
+  $('#rp-assess-go').disabled = true; $('#rp-astop').hidden = false; $('#rp-verdict').hidden = true;
+  $('#rp-aprog').hidden = false; $('#rp-aprog').value = 0; $('#rp-aline').textContent = 'Looking at the drive. This only reads it and can take a few minutes…';
+  const off = D.onRepairProgress((p) => { if (p.stage === 'assess') $('#rp-aprog').value = p.pct; });
+  try {
+    const r = await D.assessRun(state.disk.id);
+    state.verdict = r.verdict;
+    $('#rp-aline').textContent = '';
+    renderVerdict(r.verdict);
+  } catch (e) {
+    $('#rp-aline').textContent = e && e.name === 'AbortError' ? 'Stopped.' : ((e && e.message) || 'The drive could not be assessed.');
+  } finally {
+    off(); state.assessing = false;
+    $('#rp-aprog').hidden = true; $('#rp-astop').hidden = true; $('#rp-assess-go').disabled = false;
+    $('#rp-assess-go').textContent = 'Assess again';
+  }
+}
+
+// What each button in the verdict does. Recovery goes to the normal scan; repairs open the matching tools; erasing asks first.
+async function takeOption(v, id) {
+  const tools = $('#rp-tools');
+  if (id === 'recover' || id === 'deep-scan') {
+    await closeRepair();
+    if (!state.src || state.busy) return;
+    if (state.items.length && id === 'recover') { setStatus('Your files are listed below. Tick what you want and save them to a different drive.'); return; }
+    if (!state.carved) runJob((s) => jobCarve(s)); else if (!state.deep) runJob((s) => jobDeep(s));
+    return;
+  }
+  tools.open = true;
+  if (id === 'fix-keep') {
+    $('#rp-groupB').scrollIntoView({ block: 'start' });
+    await fixCheck(); await osCheck(); if (!$('#rp-scstep').hidden) await shortcutCheck();
+  } else if (id === 'rebuild') {
+    $('#rp-giveup-row').hidden = !DATA_VERDICTS.includes(v.id);
+    $('#rp-giveup').checked = false; repairReady();
+    $('#rp-groupC').scrollIntoView({ block: 'start' });
+  } else if (id === 'try-anyway') {
+    $('#rp-groupA').scrollIntoView({ block: 'start' });
   }
 }
 
@@ -1312,7 +1384,7 @@ function startRealSize() {
   state.realSize = true;
   $('#rp-c').hidden = true; $('#rp-a').hidden = false; $('#rp-real').hidden = true;
   for (const g of ['#rp-groupA', '#rp-groupB', '#rp-modestep']) $(g).hidden = true;
-  $('#rp-hw').hidden = true;
+  $('#rp-hw').hidden = true; $('#rp-assess').hidden = true; $('#rp-giveup-row').hidden = true; $('#rp-tools').open = true;
   $('#rp-erase-intro').textContent = `Set the drive up again using only the space that really works (about ${E.formatBytes(state.fakeBytes || 0)}). This erases the drive again.`;
   $('#rp-ack').checked = false; $('#rp-word').value = '';
   $('#rp-go').hidden = false; $('#rp-cancel').hidden = false; $('#rp-close').hidden = false; $('#rp-done').hidden = true;
@@ -1349,6 +1421,10 @@ if (D) {
   });
   $('#rp-health').addEventListener('click', repairHealth);
   $('#rp-all').addEventListener('click', checkAll);
+  $('#rp-assess-go').addEventListener('click', assessRun);
+  $('#rp-astop').addEventListener('click', () => D.assessCancel());
+  $('#rp-giveup').addEventListener('change', repairReady);
+  $('#rp-tools').addEventListener('toggle', () => { if (!state.repairRunning && $('#rp-c').hidden && !state.realSize) $('#rp-go').hidden = !$('#rp-tools').open; });
   $('#rp-real').addEventListener('click', startRealSize);
   $('#rp-fixcheck').addEventListener('click', fixCheck);
   $('#rp-oscheck').addEventListener('click', osCheck);
