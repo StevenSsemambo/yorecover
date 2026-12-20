@@ -617,3 +617,4 @@ html.no-splash .splash { display: none; }
 .rp-tools { margin-top: 1rem; border-top: 1px solid var(--line, #c9d3cc); padding-top: .6rem; }
 .rp-tools > summary { cursor: pointer; font-weight: 600; padding: .3rem 0; }
 .rp-giveup { display: flex; gap: .6rem; align-items: flex-start; margin: .6rem 0; padding: .6rem .8rem; border: 2px solid var(--bad, #b3261e); border-radius: 10px; }
+.vol-fix { background: rgba(224, 168, 32, .16); }

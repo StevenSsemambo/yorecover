@@ -857,6 +857,16 @@ async function refreshDrives() {
     head.append(title);
     card.append(head);
     if (d.hardware) { const n = el('div', 'rp-hw'); n.append(hardwareNotice(d.hardware)); card.append(n); }
+    if (D && D.repairInfo && !d.system) {
+      const fix = el('div', 'vol-row vol-fix');
+      const fi = el('div', 'vol-info');
+      fi.append(el('strong', null, 'Not working, or files missing?'), el('span', null, 'Assess the drive first. It only reads, then tells you whether to recover files, repair the drive, or whether it is a hardware fault.'));
+      const fb = el('button', 'btn btn-gold', 'Fix this drive');
+      fb.type = 'button';
+      fb.addEventListener('click', () => fixFromList(d));
+      fix.append(fi, fb);
+      card.append(fix);
+    }
     if (d.partitionsError) card.append(el('p', 'disk-warn', 'The drive letters on this disk could not be read, so it can only be scanned as a whole disk. (' + d.partitionsError + ')'));
     const vols = (d.partitions || []).filter(pickable);
     for (const p of vols) card.append(volRow(p, 'Scan ' + (isLetter(p.letter) ? p.letter : 'this drive'), () => openDrive(d, p, 'drives')));
@@ -923,6 +933,25 @@ async function openDrive(d, part, focus) {
   let disk;
   try { disk = await D.openDrive(d.path, part ? part.id : undefined); } catch (e) { msg.textContent = e.message || 'The drive could not be opened.'; return; }
   await openFile({ name: disk.name, size: disk.size, remote: disk.url }, { id: disk.id, isDrive: true }, { focus });
+}
+
+// "Fix this drive" straight from the drive list, without scanning first: the drive is opened only so the assessment and repairs can use it.
+async function fixFromList(d) {
+  if (state.busy || state.disk) return;
+  const msg = $('#drives-msg');
+  msg.textContent = 'Opening the drive';
+  let disk;
+  try { disk = await D.openDrive(d.path); } catch (e) { msg.textContent = e.message || 'The drive could not be opened.'; return; }
+  msg.textContent = '';
+  state.disk = { id: disk.id, name: disk.name, size: disk.size, isDrive: true };
+  await refreshRepairButton(state.disk);
+  if (!state.repair || !state.repair.eligible) {
+    msg.textContent = (state.repair && state.repair.reason) || 'This drive cannot be repaired from here.';
+    await releaseDisk();
+    return;
+  }
+  state.fixOnly = true; state.fixDrive = d;
+  openRepair();
 }
 
 async function backToDrives() {
@@ -1207,7 +1236,9 @@ async function assessRun() {
 async function takeOption(v, id) {
   const tools = $('#rp-tools');
   if (id === 'recover' || id === 'deep-scan') {
+    const fromList = state.fixOnly ? state.fixDrive : null;
     await closeRepair();
+    if (fromList) { await openDrive(fromList, null, 'drives'); return; }       // opened from the list: now scan it
     if (!state.src || state.busy) return;
     if (state.items.length && id === 'recover') { setStatus('Your files are listed below. Tick what you want and save them to a different drive.'); return; }
     if (!state.carved) runJob((s) => jobCarve(s)); else if (!state.deep) runJob((s) => jobDeep(s));
@@ -1398,7 +1429,8 @@ async function closeRepair() {
   const done = !$('#rp-c').hidden;
   dlg.close();
   state.fix = null;
-  if (done) await backToDrives();                          // the drive's handles were released by the repair; start fresh
+  if (done) { state.fixOnly = false; await backToDrives(); return; }     // the drive's handles were released by the repair; start fresh
+  if (state.fixOnly) { state.fixOnly = false; await releaseDisk(); await refreshDrives(); }   // opened only for the fix tools, nothing was scanned
 }
 
 async function useCopy() {
